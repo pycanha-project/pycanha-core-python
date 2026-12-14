@@ -39,4 +39,5 @@ Documented release: |doc_release|.
    :hidden:
 
    installation
+   migration-0.25
    api/index

@@ -104,16 +104,16 @@ class TestThermalMathematicalModel:
         tmm = ThermalMathematicalModel("m")
         assert isinstance(tmm.callbacks_active, bool)
         assert isinstance(tmm.python_callbacks_active, bool)
-        assert isinstance(tmm.internal_callbacks_active, bool)
+        assert isinstance(tmm.c_callbacks_active, bool)
 
     def test_callback_flags_settable(self):
         tmm = ThermalMathematicalModel("m")
         tmm.callbacks_active = True
         tmm.python_callbacks_active = True
-        tmm.internal_callbacks_active = True
+        tmm.c_callbacks_active = False
         assert tmm.callbacks_active is True
         assert tmm.python_callbacks_active is True
-        assert tmm.internal_callbacks_active is True
+        assert tmm.c_callbacks_active is False
 
     def test_python_callback_assignment(self):
         tmm = ThermalMathematicalModel("m")
@@ -160,3 +160,15 @@ class TestThermalMathematicalModel:
         tmm.read_tmd(str(reference_tmd_path), verbose=False)
 
         assert tmm.nodes.num_nodes > 0
+        # The StefanBoltzmann attribute of the file, in single precision.
+        assert tmm.stefan_boltzmann == 5.670374392252597e-08
+
+    def test_stefan_boltzmann_is_the_one_of_the_network(self):
+        tmm = ThermalMathematicalModel("stefan-boltzmann")
+        # CODATA 2018 unless set.
+        assert tmm.stefan_boltzmann == 5.670374419e-8
+        tmm.stefan_boltzmann = 5.67e-8
+        assert tmm.network.stefan_boltzmann == 5.67e-8
+        with pytest.raises(ValueError):
+            tmm.stefan_boltzmann = -1.0
+        assert tmm.stefan_boltzmann == 5.67e-8

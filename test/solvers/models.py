@@ -63,8 +63,8 @@ def make_jacobian_tmm():
     model.parameters.add_parameter("k", 1.0)
     model.parameters.add_parameter("C", 1.0)
 
-    model.formulas.add_parameter_formula(model.entities.conductive_coupling(1, 2), "k")
-    model.formulas.add_parameter_formula(model.entities.capacity(1), "C")
+    model.formulas.add_formula(model.entities.conductive_coupling(1, 2), "k")
+    model.formulas.add_formula(model.entities.capacity(1), "C")
     model.formulas.parameters_with_derivatives.add_parameter("k")
     model.formulas.parameters_with_derivatives.add_parameter("C")
     model.formulas.apply_formulas()

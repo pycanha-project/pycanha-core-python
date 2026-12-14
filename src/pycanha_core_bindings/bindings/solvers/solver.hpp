@@ -11,12 +11,14 @@
 #include <nanobind/stl/map.h>
 #include <nanobind/stl/optional.h>
 #include <nanobind/stl/set.h>
+#include <nanobind/stl/shared_ptr.h>
 #include <nanobind/stl/string.h>
 #include <nanobind/stl/string_view.h>
 
 #include "bindings/solvers/report.hpp"
 #include "bindings/solvers/settings.hpp"
 #include "bindings/utils/logger.hpp"
+#include "pycanha-core/solvers/retracer.hpp"
 #include "pycanha-core/solvers/settings.hpp"
 #include "pycanha-core/solvers/solver.hpp"
 
@@ -145,6 +147,10 @@ void add_setting_attributes(Cls &cls, pycanha::solvers::SolverType type) {
   using pycanha::solvers::Settings;
   add_setting_attribute<&Settings::tolerance>(cls, "tolerance", type);
   add_setting_attribute<&Settings::max_iterations>(cls, "max_iterations", type);
+  add_setting_attribute<&Settings::iteration_method>(cls, "iteration_method", type);
+  add_setting_attribute<&Settings::formula_iterations>(cls, "formula_iterations", type);
+  add_setting_attribute<&Settings::relaxation>(cls, "relaxation", type);
+  add_setting_attribute<&Settings::relaxation_mode>(cls, "relaxation_mode", type);
   add_setting_attribute<&Settings::storage>(cls, "storage", type);
   add_setting_attribute<&Settings::backend>(cls, "backend", type);
   add_setting_attribute<&Settings::factorization>(cls, "factorization", type);
@@ -159,6 +165,7 @@ void add_setting_attributes(Cls &cls, pycanha::solvers::SolverType type) {
   add_setting_attribute<&Settings::output_attributes>(cls, "output_attributes", type);
   add_setting_attribute<&Settings::output_name>(cls, "output_name", type);
   add_setting_attribute<&Settings::capacity_delta>(cls, "capacity_delta", type);
+  add_setting_attribute<&Settings::capacity_scheme>(cls, "capacity_scheme", type);
   add_group_view<PardisoView>(cls, "pardiso",
                               "The PARDISO settings (see PardisoView), written "
                               "through to this solver.",
@@ -180,6 +187,14 @@ inline void register_solver_base(nb::module_ &m) {
   using pycanha::solvers::SolverReport;
 
   register_group_views(m);
+
+  nb::class_<pycanha::solvers::Retracer>(
+      m, "Retracer",
+      "Radiative couplings recomputed during a solve, attached with "
+      "Solver.set_retracer(). The solver calls it before every model callback "
+      "(so the order at a callback is retracer, formulas, user callbacks) and "
+      "after every linear solve, to accept convergence. The implementation is "
+      "pycanha_core.radiative.RadiativeRetracer.");
 
   nb::class_<Solver>(
       m, "Solver",
@@ -227,6 +242,15 @@ inline void register_solver_base(nb::module_ &m) {
                    "Whether initialize() has run (and deinitialize() not since).")
       .def_prop_ro("converged", &Solver::converged,
                    "The last solve() converged in every iteration loop.")
+      .def("set_retracer", &Solver::set_retracer, "retracer"_a.none(),
+           "Attach a retracer (see Retracer), or detach it with None. Raises "
+           "ValueError for JacobianPropagation, whose sensitivities would miss "
+           "the couplings that depend on the temperatures through a retracer, "
+           "and on a solver initialised with fixed_couplings.")
+      .def_prop_ro(
+          "retracer",
+          [](const Solver &self) { return self.retracer(); },
+          "The attached retracer, or None.")
       .def(
           "report", [](const Solver &self) -> SolverReport { return self.report(); },
           "A copy of what the last solve() did; initialize() clears it.")

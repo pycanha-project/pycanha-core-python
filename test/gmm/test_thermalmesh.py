@@ -33,6 +33,21 @@ class TestThermalMesh:
         assert mesh.side2_thick == pytest.approx(1.0e-3)
         assert mesh.side1_color.red == 255
 
+    def test_a_face_side_takes_its_own_optical(self):
+        paint = gmm.OpticalMaterial("paint", 0.8, 0.3)
+        mirror = gmm.OpticalMaterial("mirror", 0.05, 0.1)
+        mesh = gmm.ThermalMesh([0.0, 0.5, 1.0], [0.0, 0.5, 1.0])
+        mesh.side1_optical = paint
+        mesh.set_face_optical(3, 1, mirror)
+        assert mesh.num_face_opticals == 1
+        assert mesh.get_face_optical(3, 1).name == "mirror"
+        assert mesh.get_face_optical(2, 1).name == "paint"
+        assert mesh.get_face_optical(3, 2) is None
+        with pytest.raises(ValueError):
+            mesh.set_face_optical(4, 1, mirror)
+        mesh.set_face_optical(3, 1, None)
+        assert mesh.num_face_opticals == 0
+
     def test_activity_defaults_to_both_in_both_physics(self):
         mesh = gmm.ThermalMesh()
         assert mesh.radiative_active_side == gmm.ActiveSide.BOTH
@@ -83,3 +98,29 @@ class TestThermalMesh:
         mesh.node1_step = 1
         assert mesh.node_of(0, 0, 1) == 100
         assert mesh.node_of(1, 0, 1) == 101
+
+    def test_node_steps_per_direction(self):
+        mesh = gmm.ThermalMesh([0.0, 0.25, 0.5, 1.0], [0.0, 0.5, 1.0])
+        mesh.node1_start = 100
+        mesh.node1_step = 1
+        # Unset, the direction-2 step numbers the faces consecutively.
+        assert mesh.node1_dir2_step is None
+        assert mesh.node_step(1, 1) == 1
+        assert mesh.node_step(2, 1) == 3
+        assert mesh.node_of(0, 1, 1) == 103
+
+        # Separate steps, zero along direction 1 and negative on side 2.
+        mesh.node1_dir2_step = 10
+        mesh.node2_start = 500
+        mesh.node2_step = 0
+        mesh.node2_dir2_step = -100
+        assert mesh.node1_dir2_step == 10
+        for j in range(2):
+            for i in range(3):
+                assert mesh.node_of(i, j, 1) == 100 + i + 10 * j
+                assert mesh.node_of(i, j, 2) == 500 - 100 * j
+
+        mesh.node1_dir2_step = None
+        assert mesh.node_of(0, 1, 1) == 103
+        with pytest.raises(ValueError):
+            mesh.node_step(3, 1)

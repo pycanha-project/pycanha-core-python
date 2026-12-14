@@ -179,3 +179,34 @@ class TestThermalNetwork:
         assert network.flow_radiative(group_1, group_2) == pytest.approx(
             expected_group_flow
         )
+
+    def test_stefan_boltzmann_is_stf_boltz_unless_set(self):
+        network = ThermalNetwork()
+        assert network.stefan_boltzmann == STEFAN_BOLTZMANN
+
+    def test_radiative_flow_follows_the_stefan_boltzmann_constant(self):
+        network, temperatures, _, radiative_links = make_flow_network()
+        group_1 = [17, 11, 40]
+        group_2 = [2, 55]
+        pair = network.flow_radiative(17, 2)
+        group = network.flow_radiative(group_1, group_2)
+
+        # Twice the constant: every flow is twice the default one, exactly.
+        network.stefan_boltzmann = 2.0 * STEFAN_BOLTZMANN
+        assert network.flow_radiative(17, 2) == 2.0 * pair
+        assert network.flow_radiative(group_1, group_2) == 2.0 * group
+
+        network.stefan_boltzmann = 5.67e-8
+        assert network.stefan_boltzmann == 5.67e-8
+        assert network.flow_radiative(40, 55) == pytest.approx(
+            radiative_flow(temperatures, radiative_links, 40, 55)
+            * 5.67e-8
+            / STEFAN_BOLTZMANN
+        )
+
+    @pytest.mark.parametrize("value", [0.0, -5.67e-8, math.nan, math.inf, -math.inf])
+    def test_an_invalid_stefan_boltzmann_constant_is_refused(self, value):
+        network = ThermalNetwork()
+        with pytest.raises(ValueError):
+            network.stefan_boltzmann = value
+        assert network.stefan_boltzmann == STEFAN_BOLTZMANN

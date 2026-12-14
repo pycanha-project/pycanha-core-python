@@ -153,6 +153,10 @@ Geometry hierarchy
    :show-inheritance:
    :exclude-members: __dict__, __weakref__, __module__
 
+.. autoclass:: CutSense
+   :members:
+   :undoc-members:
+
 .. autoclass:: GeometryModel
    :members:
    :special-members: __init__

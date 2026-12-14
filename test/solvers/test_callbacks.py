@@ -62,7 +62,7 @@ class TestCallbacks:
     def test_the_jacobian_solver_is_seen_as_its_own_type(self, basic_tm):
         tmm = basic_tm.tmm
         tmm.parameters.add_parameter("k", 0.1)
-        tmm.formulas.add_parameter_formula(tmm.entities.conductive_coupling(10, 15), "k")
+        tmm.formulas.add_formula(tmm.entities.conductive_coupling(10, 15), "k")
         tmm.formulas.parameters_with_derivatives.add_parameter("k")
         tmm.formulas.apply_formulas()
 

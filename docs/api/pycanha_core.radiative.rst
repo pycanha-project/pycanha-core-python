@@ -75,6 +75,24 @@ Settings
    :special-members: __init__
    :exclude-members: __dict__, __weakref__, __module__
 
+Escape-direction tally
+----------------------
+
+An exchange accumulator built with an :class:`EscapeTallyConfig` also bins the
+energy that leaves the scene by the direction it leaves in, on a
+:class:`DirectionGrid` of equal solid-angle cells
+(:attr:`ExchangeResult.escape`).
+
+.. autoclass:: EscapeTallyConfig
+   :members:
+   :special-members: __init__
+   :exclude-members: __dict__, __weakref__, __module__
+
+.. autoclass:: DirectionGrid
+   :members:
+   :special-members: __init__
+   :exclude-members: __dict__, __weakref__, __module__
+
 Scene and accumulators
 ----------------------
 
@@ -89,6 +107,11 @@ Scene and accumulators
    :exclude-members: __dict__, __weakref__, __module__
 
 .. autoclass:: ExchangeAccumulator
+   :members:
+   :special-members: __init__
+   :exclude-members: __dict__, __weakref__, __module__
+
+.. autoclass:: NodeExchangeAccumulator
    :members:
    :special-members: __init__
    :exclude-members: __dict__, __weakref__, __module__
@@ -118,6 +141,10 @@ columns.
    :members:
    :exclude-members: __dict__, __weakref__, __module__
 
+.. autoclass:: NodeExchangeResult
+   :members:
+   :exclude-members: __dict__, __weakref__, __module__
+
 .. autoclass:: SolarResult
    :members:
    :exclude-members: __dict__, __weakref__, __module__
@@ -130,6 +157,29 @@ Memory sizing
    :exclude-members: __dict__, __weakref__, __module__
 
 .. autofunction:: estimate_memory
+.. autofunction:: estimate_node_memory
+
+Temperature-dependent emissivity
+--------------------------------
+
+A :class:`RadiativeRetracer` attached to a solver
+(:meth:`pycanha_core.solvers.Solver.set_retracer`) traces the IR couplings
+again as the temperatures move, with the emissivity of each face read from the
+table its material names
+(:attr:`pycanha_core.gmm.OpticalMaterial.emissivity_ir_table`).
+
+.. autoclass:: RadiativeRetracer
+   :members:
+   :special-members: __init__
+   :exclude-members: __dict__, __weakref__, __module__
+
+.. autoclass:: PatternState
+   :members:
+   :undoc-members:
+
+.. autoclass:: RetracerStatistics
+   :members:
+   :exclude-members: __dict__, __weakref__, __module__
 
 Gebhart services (CPU)
 ----------------------
@@ -147,3 +197,21 @@ Aggregation services (CPU)
 .. autofunction:: aggregate_nodes
 .. autofunction:: aggregate_matrix
 .. autofunction:: aggregate_flux
+
+Distant sphere fold (CPU)
+-------------------------
+
+The loads a distant sphere (a planet) sends at many positions, from direction
+maps of the spacecraft: the covered share of every cell of the maps' grid, and
+the sphere's lit share seen through it, at every position.
+
+.. autoclass:: DirectionSamples
+   :members:
+   :special-members: __init__
+   :exclude-members: __dict__, __weakref__, __module__
+
+.. autoclass:: SphereFold
+   :members:
+   :exclude-members: __dict__, __weakref__, __module__
+
+.. autofunction:: fold_distant_sphere

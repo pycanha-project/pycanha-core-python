@@ -11,6 +11,7 @@
 #include "pycanha-core/solvers/callback_registry.hpp"
 #include "pycanha-core/solvers/crank_nicolson.hpp"
 #include "pycanha-core/solvers/jacobian_propagation.hpp"
+#include "pycanha-core/solvers/periodic_state.hpp"
 #include "pycanha-core/solvers/solver.hpp"
 #include "pycanha-core/solvers/solver_registry.hpp"
 #include "pycanha-core/solvers/steady_state.hpp"
@@ -70,6 +71,7 @@ inline void register_registry(nb::module_ &m) {
   using pycanha::solvers::sensitivity::JacobianPropagation;
   using pycanha::solvers::steady::SteadyState;
   using pycanha::solvers::transient::CrankNicolson;
+  using pycanha::solvers::transient::PeriodicState;
 
   nb::class_<SteadySolvers>(m, "SteadySolvers",
                             "Steady-state solvers of a model, created on first use.")
@@ -83,7 +85,11 @@ inline void register_registry(nb::module_ &m) {
       .def_prop_ro(
           "crank_nicolson",
           [](TransientSolvers &self) -> CrankNicolson & { return self.crank_nicolson(); },
-          nb::rv_policy::reference_internal, "The model's CrankNicolson solver.");
+          nb::rv_policy::reference_internal, "The model's CrankNicolson solver.")
+      .def_prop_ro(
+          "periodic_state",
+          [](TransientSolvers &self) -> PeriodicState & { return self.periodic_state(); },
+          nb::rv_policy::reference_internal, "The model's PeriodicState solver.");
 
   nb::class_<SensitivitySolvers>(m, "SensitivitySolvers",
                                  "Sensitivity solvers of a model, created on first use.")
@@ -138,7 +144,7 @@ inline void register_callbacks(nb::module_ &m) {
           "solver", [](CallbackContext &self) -> Solver & { return self.solver(); },
           nb::rv_policy::reference_internal,
           "The solver running the callback, as its own type (SteadyState, "
-          "CrankNicolson, JacobianPropagation).")
+          "CrankNicolson, PeriodicState, JacobianPropagation).")
       .def_prop_ro("time", &CallbackContext::time, "Current model time [s].");
 
   nb::class_<CallbackRegistry>(m, "CallbackRegistry",

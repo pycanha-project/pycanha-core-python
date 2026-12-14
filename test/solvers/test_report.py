@@ -40,11 +40,25 @@ class TestReport:
         assert report.factorizations == solver.num_factorizations >= 1
         assert report.solves >= report.factorizations
         assert 0.0 <= report.reuse_rate <= 1.0
+        assert 0.0 < report.min_relaxation <= report.last_relaxation <= 1.0
         assert report.solve_time >= 0.0
         assert report.initialize_time >= 0.0
         assert report.nonconverged == []
         assert report.memory.total > 0
         assert "SteadyState" in str(report)
+
+    def test_a_fixed_relaxation_is_reported(self, basic_tmm):
+        solver = steady(
+            basic_tmm,
+            relaxation=0.5,
+            relaxation_mode=solvers.RelaxationMode.FIXED,
+            max_iterations=500,
+        )
+        solver.initialize()
+        solver.solve()
+        report = solver.report()
+        assert report.converged
+        assert report.min_relaxation == pytest.approx(0.5)
 
     def test_transient_run(self, basic_tmm):
         solver = transient(basic_tmm)
