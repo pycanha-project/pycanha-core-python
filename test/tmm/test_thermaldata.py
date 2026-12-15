@@ -130,3 +130,13 @@ class TestThermalData:
 
         np.testing.assert_allclose(series.times, [0.0, 1.0, 2.0])
         np.testing.assert_allclose(series.values[:, 0], [10.0, 20.0, 30.0])
+
+    def test_data_model_stefan_boltzmann(self):
+        model = DataModel([1, 2])
+        # CODATA 2018 unless set.
+        assert model.stefan_boltzmann == 5.670374419e-8
+        model.stefan_boltzmann = 5.67e-8
+        assert model.stefan_boltzmann == 5.67e-8
+        with pytest.raises(ValueError):
+            model.stefan_boltzmann = 0.0
+        assert model.stefan_boltzmann == 5.67e-8

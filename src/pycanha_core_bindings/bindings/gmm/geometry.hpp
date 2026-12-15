@@ -14,6 +14,7 @@
 #include "bindings/utils/logger.hpp"
 #include "pycanha-core/gmm/scene/geometry.hpp"
 #include "pycanha-core/gmm/scene/geometry_group.hpp"
+#include "pycanha-core/gmm/cutting/cutter.hpp"
 #include "pycanha-core/gmm/scene/geometry_group_cutted.hpp"
 #include "pycanha-core/gmm/scene/geometry_item.hpp"
 
@@ -111,25 +112,50 @@ inline void GeometryGroup_b(nb::module_& m) {
            "Remove a child; returns True if it was present.");
 }
 
+inline void CutSense_b(nb::module_& m) {
+  nb::enum_<CutSense>(m, "CutSense", "What a cutter keeps of the geometry it cuts.")
+      .value("KEEP_OUTSIDE", CutSense::KeepOutside,
+             "The part inside the cutter is removed: a hole.")
+      .value("KEEP_INSIDE", CutSense::KeepInside,
+             "The part outside the cutter is removed: only what it encloses "
+             "is left.");
+}
+
 inline void GeometryGroupCutted_b(nb::module_& m) {
   nb::class_<GeometryGroupCutted, Geometry>(
       m, "GeometryGroupCutted",
-      "Boolean-subtract group: every item in the target subtree is cut by the "
-      "union of all cutters (each cutter must be a closed-solid "
-      "GeometryItem). Targets may be any Geometry, including another cut "
-      "group -- a chain of cuts is resolved as ONE operation on the "
-      "underlying primitive rather than as a cut of a cut, which is "
+      "Boolean-cut group: every item in the target subtree is cut by all the "
+      "cutters (each cutter must be a closed-solid GeometryItem). Each cutter "
+      "has a CutSense: KEEP_OUTSIDE (a hole, the default) or KEEP_INSIDE "
+      "(only what it encloses is left). What is left of a target is inside "
+      "every KEEP_INSIDE cutter and outside every KEEP_OUTSIDE one, whatever "
+      "the order they were added in. Targets may be any Geometry, including "
+      "another cut group -- a chain of cuts is resolved as ONE operation on "
+      "the underlying primitive rather than as a cut of a cut, which is "
       "impossible: a cut result is a triangle soup with no primitive to "
       "classify against.")
       .def(nb::init<std::string, std::vector<std::shared_ptr<Geometry>>,
                     std::vector<std::shared_ptr<GeometryItem>>,
-                    CoordinateTransformation>(),
+                    CoordinateTransformation, std::vector<CutSense>>(),
            "name"_a, "targets"_a, "cutters"_a,
            "transform"_a = CoordinateTransformation(),
+           "cut_senses"_a = std::vector<CutSense>{},
            "Create a cut group from targets and cutters. A target may be "
-           "an item, a group or another cut group.")
+           "an item, a group or another cut group. cut_senses gives the sense "
+           "of each cutter, in order; empty means KEEP_OUTSIDE for all. Raises "
+           "ValueError when its length is neither 0 nor the number of "
+           "cutters.")
       .def("cut_with", &GeometryGroupCutted::cut_with, "cutter"_a,
-           "Add another cutter (must be a closed-solid GeometryItem).")
+           "sense"_a = CutSense::KeepOutside,
+           "Add another cutter (must be a closed-solid GeometryItem) that keeps "
+           "the given side of it.")
+      .def_prop_ro(
+          "cut_senses",
+          [](const GeometryGroupCutted& self) {
+            const auto senses = self.cut_senses();
+            return std::vector<CutSense>(senses.begin(), senses.end());
+          },
+          "The sense of each cutter, in the order of cutters.")
       .def_prop_ro(
           "targets",
           [](const GeometryGroupCutted& self) {

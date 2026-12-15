@@ -24,10 +24,12 @@ pycanha_core\.parameters\.Entity\.conductive
 pycanha_core\.parameters\.Entity\.earth_ir
 pycanha_core\.parameters\.Entity\.from_internal_symbol
 pycanha_core\.parameters\.Entity\.from_string
+pycanha_core\.parameters\.Entity\.gf
 pycanha_core\.parameters\.Entity\.gl
 pycanha_core\.parameters\.Entity\.gr
 pycanha_core\.parameters\.Entity\.internal_heat
 pycanha_core\.parameters\.Entity\.make
+pycanha_core\.parameters\.Entity\.one_way
 pycanha_core\.parameters\.Entity\.other_heat
 pycanha_core\.parameters\.Entity\.qa
 pycanha_core\.parameters\.Entity\.qe
@@ -39,6 +41,8 @@ pycanha_core\.parameters\.Entity\.solar_heat
 pycanha_core\.parameters\.Entity\.t
 pycanha_core\.parameters\.Entity\.temperature
 pycanha_core\.radiative\.Device\.create
+pycanha_core\.radiative\.DirectionGrid\.direction
+pycanha_core\.radiative\.DirectionGrid\.square
 pycanha_core\.solvers\.Settings\.from_dict
 
 # A class without a bound constructor gets nanobind's __init__, which takes

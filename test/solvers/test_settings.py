@@ -267,6 +267,32 @@ class TestResolution:
         assert resolved.not_applied[0].reason
         assert len(resolved.fields) == len(solvers.setting_fields())
 
+    def test_relaxation_and_capacity_scheme(self):
+        settings = solvers.Settings(
+            relaxation=0.5,
+            relaxation_mode=solvers.RelaxationMode.FIXED,
+            capacity_scheme=solvers.CapacityScheme.AVERAGE_CAPACITY,
+        )
+        assert settings.to_dict() == {
+            "relaxation": 0.5,
+            "relaxation_mode": "FIXED",
+            "capacity_scheme": "AVERAGE_CAPACITY",
+        }
+        assert str(solvers.CapacityScheme.AVERAGE_RATE) == "AVERAGE_RATE"
+        with pytest.raises(ValueError):
+            settings.set("relaxation", 1.5)
+
+        context = solvers.ResolveContext()
+        context.solver_type = solvers.SolverType.CRANK_NICOLSON
+        defaults = solvers.resolve(solvers.Settings(time_step=1.0), context)
+        assert defaults.relaxation == 1.0
+        assert defaults.relaxation_mode == solvers.RelaxationMode.ADAPTIVE
+        assert defaults.capacity_scheme == solvers.CapacityScheme.AVERAGE_RATE
+        settings.time_step = 1.0
+        resolved = solvers.resolve(settings, context)
+        assert resolved.relaxation == 0.5
+        assert resolved.capacity_scheme == solvers.CapacityScheme.AVERAGE_CAPACITY
+
     def test_context_follows_the_model(self, basic_tmm):
         conduction = solvers.resolve_context(solvers.SolverType.CRANK_NICOLSON, make_chain_tmm())
         radiative = solvers.resolve_context(solvers.SolverType.STEADY_STATE, basic_tmm)

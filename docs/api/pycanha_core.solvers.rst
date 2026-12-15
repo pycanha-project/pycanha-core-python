@@ -16,6 +16,13 @@ an attribute for every setting that applies to its type, and only for those:
 ``crank_nicolson.time_step`` exists, ``steady_state.time_step`` is an
 ``AttributeError``. Unset settings (``None``) take the solver's default.
 
+After a converged ``solve()``, :meth:`steady.SteadyState.jacobian` gives the
+derivatives of the steady temperatures with respect to the parameters selected
+in ``Formulas.parameters_with_derivatives`` (the steady counterpart of the
+JAC attribute :class:`~sensitivity.JacobianPropagation` stores), and
+:meth:`steady.SteadyState.linear_response` the first-order temperature change
+for any added heat, both from one factorization at the converged temperatures.
+
 .. code-block:: python
 
    import pycanha_core as pcc
@@ -61,10 +68,49 @@ Solver types
    :show-inheritance:
    :exclude-members: __dict__, __weakref__, __module__
 
+Periodic state
+--------------
+
+:class:`~transient.PeriodicState` repeats a Crank-Nicolson transient over one
+period of the loads (an orbit: ``end_time - start_time``) until it ends where
+it started, accelerating the repetition (:class:`~transient.PeriodicMethod`).
+
+.. code-block:: python
+
+   ps = tm.solvers.transient.periodic_state
+   ps.set_simulation_time(0.0, 5926.0, 10.0, 60.0)  # one orbit
+   options = solvers.transient.PeriodicSettings()
+   options.tolerance = 1e-3  # [K]
+   ps.periodic = options
+   ps.initialize()
+   ps.solve()
+   print(ps.periodic_report)  # the change and estimated error of each period
+
+.. autoclass:: pycanha_core.solvers.transient.PeriodicState
+   :members:
+   :special-members: __init__
+   :show-inheritance:
+   :exclude-members: __dict__, __weakref__, __module__
+
+.. autoclass:: pycanha_core.solvers.transient.PeriodicSettings
+   :members:
+   :exclude-members: __dict__, __weakref__, __module__
+
+.. autoclass:: pycanha_core.solvers.transient.PeriodicMethod
+   :members:
+
+.. autoclass:: pycanha_core.solvers.transient.PeriodicReport
+   :members:
+   :exclude-members: __dict__, __weakref__, __module__
+
 Solver base
 -----------
 
 .. autoclass:: Solver
+   :members:
+   :exclude-members: __dict__, __weakref__, __module__
+
+.. autoclass:: Retracer
    :members:
    :exclude-members: __dict__, __weakref__, __module__
 
@@ -137,6 +183,18 @@ Enumerations
    :undoc-members:
 
 .. autoclass:: AccelerateOrdering
+   :members:
+   :undoc-members:
+
+.. autoclass:: RelaxationMode
+   :members:
+   :undoc-members:
+
+.. autoclass:: CapacityScheme
+   :members:
+   :undoc-members:
+
+.. autoclass:: IterationMethod
    :members:
    :undoc-members:
 
