@@ -30,6 +30,7 @@
 #include "bindings/tmm/thermalmathematicalmodel.hpp"
 #include "bindings/tmm/thermalnetwork.hpp"
 #include "bindings/utils/logger.hpp"
+#include "bindings/utils/threads.hpp"
 #include "pycanha-core/config.hpp"
 #include "pycanha-core/utils/package_info.hpp"
 
@@ -92,6 +93,7 @@ NB_MODULE(pycanha_core, m) {
   Geometry_b(gmm_submodule);
   GeometryItem_b(gmm_submodule);
   GeometryGroup_b(gmm_submodule);
+  CutSense_b(gmm_submodule);
   GeometryGroupCutted_b(gmm_submodule);
   is_closed_solid_b(gmm_submodule);
 
@@ -150,6 +152,10 @@ NB_MODULE(pycanha_core, m) {
   if (nb::hasattr(tmm_submodule, "DataModelAttribute")) {
     m.attr("DataModelAttribute") = tmm_submodule.attr("DataModelAttribute");
   }
+
+  // The process-wide thread counts (solvers and formulas; geometry and
+  // assembly).
+  register_threads(m);
 
   m.def("print_package_info", &print_package_info,
         "Print build and dependency information.");

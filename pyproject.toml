@@ -4,7 +4,7 @@ build-backend = "scikit_build_core.build"
 
 [project]
 name = "pycanha-core"
-version = "0.24.0"
+version = "0.25.0"
 description = "Python bindings for pycanha-core with nanobind"
 readme = "README.md"
 license = "MIT AND BSD-3-Clause AND Apache-2.0 AND MPL-2.0 AND BSL-1.0 AND Zlib"
@@ -22,7 +22,7 @@ classifiers = [
 dependencies = [
     'numpy>=2.4.0',
     'scipy>=1.14',
-    'mkl==2026.2.0; platform_system != "Darwin"',
+    'mkl==2026.2.1; platform_system != "Darwin"',
 ]
 
 [project.urls]
@@ -40,7 +40,7 @@ docs = [
     "numpy>=1.26",
 ]
 
-mkl = ["mkl==2026.2.0"]
+mkl = ["mkl==2026.2.1"]
 
 [tool.scikit-build]
 cmake.version = ">=3.25"

@@ -15,6 +15,7 @@
 #include "pycanha-core/tmm/coupling.hpp"
 #include "pycanha-core/tmm/couplingmatrices.hpp"
 #include "pycanha-core/tmm/couplings.hpp"
+#include "pycanha-core/tmm/onewaycouplings.hpp"
 #include "pycanha-core/tmm/radiativecouplings.hpp"
 
 namespace nb = nanobind;
@@ -27,6 +28,7 @@ using pycanha::Couplings;
 using pycanha::Index;
 using pycanha::IntAddress;
 using pycanha::Nodes;
+using pycanha::OneWayCouplings;
 using pycanha::RadiativeCouplings;
 
 namespace pycanha::bindings::tmm {
@@ -313,12 +315,102 @@ inline void RadiativeCouplings_b(nb::module_ &m) {
   bind_bulk_couplings(cls);
 }
 
+constexpr const char *add_one_way_couplings_doc =
+    "Add many one-way couplings [W/K]: entry i goes from upstream[i] to "
+    "downstream[i]. See Couplings.add_couplings for what is rejected and how "
+    "merge resolves a coupling given twice or already stored; a node number "
+    "outside the int32 range rejects the whole call.";
+
+// One-way bulk insertion from 64-bit node numbers, narrowed first.
+inline BulkReport add_one_way_couplings_int64(
+    OneWayCouplings &self, const InArray<std::int64_t> &upstream,
+    const InArray<std::int64_t> &downstream, const DoubleArray &values,
+    CouplingMerge merge) {
+  BulkReport out_of_range;
+  const auto narrowed_up = narrow_node_numbers(span_of(upstream), out_of_range);
+  if (!narrowed_up.has_value()) {
+    return out_of_range;
+  }
+  const auto narrowed_down =
+      narrow_node_numbers(span_of(downstream), out_of_range);
+  if (!narrowed_down.has_value()) {
+    return out_of_range;
+  }
+  return self.add_couplings(*narrowed_up, *narrowed_down, span_of(values),
+                            merge);
+}
+
+inline void OneWayCouplings_b(nb::module_ &m) {
+  nb::class_<OneWayCouplings> cls(
+      m, "OneWayCouplings",
+      "Container for one-way (advective) couplings GF [W/K].\n\n"
+      "The coupling G from upstream to downstream (mass flow times specific "
+      "heat) adds G * (T_upstream - T_downstream) to the balance of the "
+      "downstream node only. The pair is ordered: (u, d) and (d, u) are "
+      "two different couplings.");
+  cls.def(nb::init<std::shared_ptr<Nodes>>(), "nodes"_a,
+          "Create one-way couplings linked to a Nodes container.")
+      .def("add_coupling", &OneWayCouplings::add_coupling, "upstream"_a,
+           "downstream"_a, "value"_a,
+           "Add the one-way coupling [W/K] from upstream to downstream, "
+           "overwriting the value of an existing one.")
+      .def("add_sum_coupling", &OneWayCouplings::add_sum_coupling,
+           "upstream"_a, "downstream"_a, "value"_a,
+           "Add value [W/K] to the one-way coupling from upstream to "
+           "downstream, creating it when it does not exist.")
+      .def("set_coupling_value", &OneWayCouplings::set_coupling_value,
+           "upstream"_a, "downstream"_a, "value"_a,
+           "Change the value [W/K] of an existing one-way coupling.")
+      .def("get_coupling_value", &OneWayCouplings::get_coupling_value,
+           "upstream"_a, "downstream"_a,
+           "The value [W/K] of the one-way coupling, 0 when it does not exist "
+           "and NaN for an unknown node.")
+      .def("coupling_exists", &OneWayCouplings::coupling_exists,
+           "upstream"_a, "downstream"_a,
+           "Whether the one-way coupling from upstream to downstream exists.")
+      // The int64 overload first, as for the other containers.
+      .def("add_couplings", &add_one_way_couplings_int64, "upstream"_a,
+           "downstream"_a, "values"_a, "merge"_a = CouplingMerge::OVERWRITE,
+           nb::call_guard<pycanha::bindings::utils::LogDrainGuard>(),
+           add_one_way_couplings_doc)
+      .def(
+          "add_couplings",
+          [](OneWayCouplings &self, const InArray<NodeNum> &upstream,
+             const InArray<NodeNum> &downstream, const DoubleArray &values,
+             CouplingMerge merge) {
+            return self.add_couplings(span_of(upstream), span_of(downstream),
+                                      span_of(values), merge);
+          },
+          "upstream"_a, "downstream"_a, "values"_a,
+          "merge"_a = CouplingMerge::OVERWRITE,
+          nb::call_guard<pycanha::bindings::utils::LogDrainGuard>(),
+          add_one_way_couplings_doc)
+      .def(
+          "to_arrays",
+          [](OneWayCouplings &self) {
+            auto arrays = self.to_arrays();
+            return std::make_tuple(to_numpy(std::move(arrays.upstream)),
+                                   to_numpy(std::move(arrays.downstream)),
+                                   to_numpy(std::move(arrays.values)));
+          },
+          nb::rv_policy::move,
+          "Every stored one-way coupling as (upstream, downstream, values) "
+          "arrays.")
+      .def_prop_ro("num_couplings", &OneWayCouplings::get_num_couplings,
+                   "Number of stored one-way couplings.")
+      .def_prop_ro("structure_version", &OneWayCouplings::structure_version,
+                   "Changes whenever a one-way coupling is inserted or "
+                   "removed, or the stored couplings move for a new node "
+                   "order.");
+}
+
 inline void register_couplings(nb::module_ &m) {
   Coupling_b(m);
   CouplingMatrices_b(m);
   Couplings_b(m);
   ConductiveCouplings_b(m);
   RadiativeCouplings_b(m);
+  OneWayCouplings_b(m);
 }
 
 } // namespace pycanha::bindings::tmm

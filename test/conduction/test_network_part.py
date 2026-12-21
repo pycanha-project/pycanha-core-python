@@ -39,6 +39,27 @@ class TestNetworkPart:
         )
         assert part.report.nodes_created == 12
 
+    def test_per_direction_node_steps(self):
+        # A 4 x 3 plate with one node per row of face pairs: zero step along
+        # direction 1, one along direction 2.
+        reference = _plate_item(dir1=4, dir2=3)
+        mesh = gmm.ThermalMesh(list(np.linspace(0.0, 1.0, 5)), list(np.linspace(0.0, 1.0, 4)))
+        mesh.side1_material = gmm.BulkMaterial("alu", 2700.0, 160.0, 900.0)
+        mesh.side1_thick = 0.002
+        mesh.node1_start = 10
+        mesh.node1_step = 0
+        mesh.node1_dir2_step = 1
+        mesh.conductive_active_side = gmm.ActiveSide.SIDE1
+        mesh.radiative_active_side = gmm.ActiveSide.SIDE1
+        item = gmm.GeometryItem("rows", reference.primitive, mesh)
+        part = cond.build_network_part(item, gmm.CoordinateTransformation())
+        np.testing.assert_array_equal(part.node_numbers, [10, 11, 12])
+        np.testing.assert_allclose(part.thermal_capacity, 2700.0 * 900.0 * 0.002 / 3.0)
+        # Rows 10-11 and 11-12, four parallel links of k * t * width / distance each.
+        np.testing.assert_array_equal(part.coupling_node_1, [10, 11])
+        np.testing.assert_array_equal(part.coupling_node_2, [11, 12])
+        np.testing.assert_allclose(part.conductance, [4 * 160.0 * 0.002 * 0.25 * 3.0] * 2)
+
     def test_parts_commit_into_an_empty_tmm(self):
         parts = [
             cond.build_network_part(_plate_item("a", start=1), gmm.CoordinateTransformation()),
