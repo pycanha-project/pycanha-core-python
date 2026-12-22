@@ -27,6 +27,20 @@ Utilities
    backend, which also needs macOS 15.5 or newer: see
    :func:`pycanha_core.solvers.accelerate_available`).
 
+Threads
+-------
+
+Two process-wide thread counts: the solver threads (the solvers and the
+formulas) and the application threads (the boolean cuts of the geometry, the
+conduction network and the assembly of the radiative matrices).
+
+.. autofunction:: solver_threads
+.. autofunction:: application_threads
+.. autofunction:: set_threads
+.. autofunction:: set_solver_threads
+.. autofunction:: set_application_threads
+.. autofunction:: physical_cores
+
 Convenience exports
 -------------------
 

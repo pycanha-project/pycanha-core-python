@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -14,7 +15,6 @@
 
 #include "pycanha-core/globals.hpp"
 #include "pycanha-core/io/esatan.hpp"
-#include "pycanha-core/parameters/variable.hpp"
 #include "pycanha-core/thermaldata/data_model.hpp"
 #include "pycanha-core/thermaldata/data_model_store.hpp"
 #include "pycanha-core/thermaldata/data_table_store.hpp"
@@ -43,8 +43,6 @@ inline void register_thermaldata_types(nb::module_ &m) {
   using pycanha::LookupTable1D;
   using pycanha::LookupTableVec1D;
   using pycanha::SparseTimeSeries;
-  using pycanha::TemperatureVariable;
-  using pycanha::TimeVariable;
 
   // ── Interpolation / Extrapolation enums ───────────────────────────────
 
@@ -70,6 +68,11 @@ inline void register_thermaldata_types(nb::module_ &m) {
              "Extrapolate linearly from the boundary slope.")
       .value("THROW", ExtrapolationMethod::Throw,
              "Raise an error if the query is out of range.")
+      .value("PERIODIC", ExtrapolationMethod::Periodic,
+             "The data repeats with the period x_last - x_first. The table "
+             "needs at least two points and equal first and last values: "
+             "writing data that breaks this, or selecting PERIODIC for such "
+             "data, raises ValueError and changes nothing.")
       .export_values();
 
   // ── LookupTable1D ─────────────────────────────────────────────────────
@@ -112,7 +115,25 @@ inline void register_thermaldata_types(nb::module_ &m) {
                    &LookupTable1D::set_extrapolation_method,
                    "Extrapolation method used outside the data range.")
       .def("set_data", &LookupTable1D::set_data, "x"_a, "y"_a,
-           "Replace the x and y data arrays.");
+           "Replace the x and y data arrays.")
+      .def(
+          "assign_x",
+          [](LookupTable1D &self, const Eigen::VectorXd &x) {
+            self.assign_x(std::span<const double>(x.data(), static_cast<std::size_t>(x.size())));
+          },
+          "x"_a,
+          "Overwrite the x values in the existing storage. The size must not "
+          "change and x must stay strictly increasing; nothing is written when "
+          "a check fails (ValueError).")
+      .def(
+          "assign_y",
+          [](LookupTable1D &self, const Eigen::VectorXd &y) {
+            self.assign_y(std::span<const double>(y.data(), static_cast<std::size_t>(y.size())));
+          },
+          "y"_a,
+          "Overwrite the y values in the existing storage. The size must not "
+          "change and the first and last values of a PERIODIC table must stay "
+          "equal; nothing is written when a check fails (ValueError).");
 
   // ── LookupTableVec1D ──────────────────────────────────────────────────
 
@@ -389,6 +410,17 @@ inline void register_thermaldata_types(nb::module_ &m) {
           },
           nb::rv_policy::reference_internal,
           "ESATAN user-defined named constants attached to this model.")
+      .def_prop_rw(
+          "stefan_boltzmann",
+          [](const DataModel &self) { return self.stefan_boltzmann(); },
+          [](DataModel &self, double value) {
+            self.set_stefan_boltzmann(value);
+          },
+          "Stefan-Boltzmann constant [W m^-2 K^-4] that flow_radiative() "
+          "applies to the stored radiative couplings: the one of the model "
+          "the data comes from (a transient solver stores its network's with "
+          "every output). The CODATA 2018 value 5.670374419e-8 unless set; a "
+          "value that is not finite and positive raises ValueError.")
       .def_prop_ro(
           "T", [](DataModel &self) -> DenseTimeSeries & { return self.T(); },
           nb::rv_policy::reference_internal, "Temperature time series.")
@@ -584,44 +616,6 @@ inline void register_thermaldata_types(nb::module_ &m) {
                    "Number of stored output models.")
       .def_prop_ro("model_names", &DataModelStore::model_names,
                    "Names of all stored output models.");
-
-  // ── TimeVariable ──────────────────────────────────────────────────────
-
-  nb::class_<TimeVariable>(
-      m, "TimeVariable",
-      "A parameter whose value is driven by a lookup table of time.\n\n"
-      "Created via ThermalMathematicalModel.add_time_variable().")
-      .def_prop_ro("name", &TimeVariable::name, "Variable name.")
-      .def_prop_ro(
-          "lookup_table",
-          [](const TimeVariable &self) -> const LookupTable1D & {
-            return self.lookup_table();
-          },
-          nb::rv_policy::reference_internal,
-          "The underlying LookupTable1D.")
-      .def_prop_ro("current_value", &TimeVariable::current_value,
-                   "Current interpolated value.");
-
-  // ── TemperatureVariable ───────────────────────────────────────────────
-
-  nb::class_<TemperatureVariable>(
-      m, "TemperatureVariable",
-      "A variable evaluated as a function of temperature via a\n"
-      "lookup table.\n\n"
-      "Created via ThermalMathematicalModel.add_temperature_variable().")
-      .def(nb::init<std::string, LookupTable1D>(), "name"_a,
-           "lookup_table"_a,
-           "Create a temperature variable with the given lookup table.")
-      .def("evaluate", &TemperatureVariable::evaluate, "temperature"_a,
-           "Evaluate the variable at a given temperature.")
-      .def_prop_ro("name", &TemperatureVariable::name, "Variable name.")
-      .def_prop_ro(
-          "lookup_table",
-          [](const TemperatureVariable &self) -> const LookupTable1D & {
-            return self.lookup_table();
-          },
-          nb::rv_policy::reference_internal,
-          "The underlying LookupTable1D.");
 
   // ── read_tmd_transient free function ──────────────────────────────────
 

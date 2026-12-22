@@ -74,13 +74,6 @@ class TestParameters:
         assert "k" in data
         assert "name" in data
 
-    def test_get_memory_address(self):
-        params = Parameters()
-        params.add_parameter("k", 10.0)
-        addr = params.get_memory_address("k")
-        assert isinstance(addr, int)
-        assert addr != 0
-
     def test_get_idx(self):
         params = Parameters()
         params.add_parameter("first", 1.0)

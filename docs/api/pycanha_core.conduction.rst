@@ -21,7 +21,9 @@ capacities are exact for the geometry, and nothing is triangulated unless the
 item is cut. The parts are merged and written with the bulk calls. On a cut
 item, each face pair's capacity and through-thickness conductance are scaled
 by the fraction of its area that survives the cut, and the in-plane couplings
-touching a cut face pair are removed and reported. The node area ``a`` is not
+touching a cut face pair are removed and reported, unless
+:attr:`TmmBuildOptions.cut_face_pair_links` keeps them over the part of their
+shared edge that survives. The node area ``a`` is not
 set by the build: it is the triangulated area, filled by
 :func:`assign_node_areas`.
 
@@ -35,6 +37,30 @@ Building
 .. autoclass:: TmmBuildOptions
    :members:
    :special-members: __init__
+   :exclude-members: __dict__, __weakref__, __module__
+
+Temperature-dependent bulk properties
+-------------------------------------
+
+A :class:`pycanha_core.gmm.BulkMaterial` may name a conductivity table and a
+specific-heat table of the model's parameters. With
+:attr:`BulkTables.FORMULAS` (the default) the conductances and capacities it
+feeds are written as formulas of the node temperatures, which every solve
+applies; :class:`ConductivityMean` chooses where an in-plane conductance reads
+the conductivity.
+
+.. autoclass:: BulkTables
+   :members:
+
+.. autoclass:: ConductivityMean
+   :members:
+
+.. autoclass:: BulkLaw
+   :members:
+   :exclude-members: __dict__, __weakref__, __module__
+
+.. autoclass:: BulkShares
+   :members:
    :exclude-members: __dict__, __weakref__, __module__
 
 Network parts

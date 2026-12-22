@@ -46,7 +46,20 @@ inline void BulkMaterial_b(nb::module_& m) {
                    "Thermal conductivity [W/(m.K)].")
       .def_prop_rw("specific_heat", &BulkMaterial::get_specific_heat,
                    &BulkMaterial::set_specific_heat,
-                   "Specific heat [J/(kg.K)].");
+                   "Specific heat [J/(kg.K)].")
+      .def_prop_rw("conductivity_table", &BulkMaterial::conductivity_table,
+                   &BulkMaterial::set_conductivity_table,
+                   "The table of the model's Parameters that gives the "
+                   "conductivity [W/(m.K)] against the temperature [K], or "
+                   "\"\" for none. The conduction build reads it (see "
+                   "conduction.TmmBuildOptions.bulk_tables); conductivity "
+                   "stays the number every other user reads.")
+      .def_prop_rw("specific_heat_table", &BulkMaterial::specific_heat_table,
+                   &BulkMaterial::set_specific_heat_table,
+                   "The table of the model's Parameters that gives the "
+                   "specific heat [J/(kg.K)] against the temperature [K], or "
+                   "\"\" for none. The conduction build reads it, as "
+                   "conductivity_table; the density stays a number.");
 }
 
 inline void OpticalMaterial_b(nb::module_& m) {
@@ -72,5 +85,21 @@ inline void OpticalMaterial_b(nb::module_& m) {
                    "Infrared emissivity (DOF 0).")
       .def_prop_rw("absorptivity_solar", &OpticalMaterial::absorptivity_solar,
                    &OpticalMaterial::set_absorptivity_solar,
-                   "Solar absorptivity (DOF 3).");
+                   "Solar absorptivity (DOF 3).")
+      .def_prop_rw("emissivity_ir_table", &OpticalMaterial::emissivity_ir_table,
+                   &OpticalMaterial::set_emissivity_ir_table,
+                   "The table of the model's Parameters that gives the infrared "
+                   "emissivity against the temperature [K] of the face's node, "
+                   "or \"\" for none. A trace reads emissivity_ir; a "
+                   "radiative.RadiativeRetracer reads the table when it is "
+                   "initialised, and radiative.materials_at_temperatures "
+                   "reads it too.")
+      .def_prop_rw("absorptivity_solar_table",
+                   &OpticalMaterial::absorptivity_solar_table,
+                   &OpticalMaterial::set_absorptivity_solar_table,
+                   "The table of the model's Parameters that gives the solar "
+                   "absorptivity against the temperature [K] of the face's "
+                   "node, or \"\" for none. A trace reads absorptivity_solar; "
+                   "radiative.materials_at_temperatures reads the table, and "
+                   "radiative.rescale_absorption carries traced loads to it.");
 }

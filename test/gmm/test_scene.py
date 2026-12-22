@@ -215,6 +215,35 @@ class TestCutResolution:
         )
         assert _mesh_area(cut) == pytest.approx(3.0, abs=1e-6)
 
+    def test_the_cut_senses(self):
+        plate = gmm.GeometryItem("plate", _plate(), gmm.ThermalMesh())
+        hole = gmm.GeometryItem("hole", _box_cutter(0.5), gmm.ThermalMesh())
+        cut = gmm.GeometryGroupCutted("cut", [plate], [hole])
+        assert cut.cut_senses == [gmm.CutSense.KEEP_OUTSIDE]
+
+        window = gmm.GeometryItem("window", _box_cutter(2.5), gmm.ThermalMesh())
+        cut.cut_with(window, gmm.CutSense.KEEP_INSIDE)
+        assert cut.cut_senses == [gmm.CutSense.KEEP_OUTSIDE, gmm.CutSense.KEEP_INSIDE]
+        # Inside the window [2, 3] and outside the hole [0, 1]: 1 m2 is left.
+        assert _mesh_area(cut) == pytest.approx(1.0, abs=1e-6)
+
+    def test_keep_inside_from_the_constructor(self):
+        plate = gmm.GeometryItem("plate", _plate(), gmm.ThermalMesh())
+        window = gmm.GeometryItem("window", _box_cutter(1.5), gmm.ThermalMesh())
+        cut = gmm.GeometryGroupCutted(
+            "cut", [plate], [window], gmm.CoordinateTransformation(), [gmm.CutSense.KEEP_INSIDE]
+        )
+        assert _mesh_area(cut) == pytest.approx(1.0, abs=1e-6)
+
+        with pytest.raises(ValueError):
+            gmm.GeometryGroupCutted(
+                "bad",
+                [gmm.GeometryItem("p", _plate(), gmm.ThermalMesh())],
+                [gmm.GeometryItem("w", _box_cutter(1.5), gmm.ThermalMesh())],
+                gmm.CoordinateTransformation(),
+                [gmm.CutSense.KEEP_INSIDE, gmm.CutSense.KEEP_OUTSIDE],
+            )
+
     def test_a_cut_never_removes_faces(self):
         plate = gmm.GeometryItem("plate", _plate(), gmm.ThermalMesh())
         # Covers the whole plate, so every triangle goes; the face pair stays.
