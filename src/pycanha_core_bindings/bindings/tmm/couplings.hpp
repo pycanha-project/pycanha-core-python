@@ -15,6 +15,7 @@
 #include "pycanha-core/tmm/coupling.hpp"
 #include "pycanha-core/tmm/couplingmatrices.hpp"
 #include "pycanha-core/tmm/couplings.hpp"
+#include "pycanha-core/tmm/couplingsources.hpp"
 #include "pycanha-core/tmm/radiativecouplings.hpp"
 
 namespace nb = nanobind;
@@ -42,6 +43,42 @@ inline void Coupling_b(nb::module_ &m) {
                    "Second node number.")
       .def_prop_rw("value", &Coupling::get_value, &Coupling::set_value,
                    "Conductance value [W/K] or radiative exchange factor [m^2].");
+}
+
+inline void CouplingSources_b(nb::module_ &m) {
+  using pycanha::CouplingBlock;
+  using pycanha::CouplingSources;
+  using pycanha::Origin;
+
+  nb::enum_<CouplingBlock>(m, "CouplingBlock", "The three blocks of a CouplingMatrices.")
+      .value("DD", CouplingBlock::dd, "Diffusive-diffusive.")
+      .value("DB", CouplingBlock::db, "Diffusive-boundary.")
+      .value("BB", CouplingBlock::bb, "Boundary-boundary.");
+
+  nb::class_<CouplingSources>(
+      m, "CouplingSources",
+      "Who made each stored coupling of one block (see "
+      "CouplingMatrices.sources()). Read only.")
+      .def(
+          "laid_out",
+          [](const CouplingSources &self) {
+            const auto stored = self.laid_out();
+            std::vector<std::uint8_t> origins;
+            origins.reserve(stored.size());
+            for (const Origin origin : stored) {
+              origins.push_back(std::to_underlying(pycanha::detail::origin_in(origin)));
+            }
+            return to_numpy(std::move(origins));
+          },
+          "The makers laid out so far, one per stored entry in the order of the "
+          "values of the compressed block, as a uint8 array of Origin values "
+          "(Origin(value) gives the member). The couplings inserted one at a "
+          "time since the last compress() are not among them.")
+      .def("pending_count", &CouplingSources::pending_count,
+           "Couplings inserted one at a time since the last compress(), whose "
+           "maker is not laid out yet.")
+      .def("memory_bytes", &CouplingSources::memory_bytes,
+           "Bytes held, reserved capacity included.");
 }
 
 inline void CouplingMatrices_b(nb::module_ &m) {
@@ -77,29 +114,39 @@ inline void CouplingMatrices_b(nb::module_ &m) {
       .def("add_ovw_coupling_from_node_idxs",
            &CouplingMatrices::add_ovw_coupling_from_node_idxs, "idx1"_a,
            "idx2"_a, "value"_a,
-           "Add or overwrite a coupling value by internal indices.")
+           "Add or overwrite a coupling value by internal indices, as the user. "
+           "Returns whether the value was written.")
       .def("add_ovw_coupling_from_node_idxs_verbose",
            &CouplingMatrices::add_ovw_coupling_from_node_idxs_verbose, "idx1"_a,
            "idx2"_a, "value"_a,
-           "Add or overwrite a coupling value by internal indices (verbose).")
+           "The same, with a message when it overwrites.")
       .def("add_sum_coupling_from_node_idxs",
            &CouplingMatrices::add_sum_coupling_from_node_idxs, "idx1"_a,
            "idx2"_a, "value"_a,
-           "Add a coupling value, summing with any existing value.")
+           "Add a coupling value, summing with any existing value. Returns "
+           "whether the value was written.")
       .def("add_sum_coupling_from_node_idxs_verbose",
            &CouplingMatrices::add_sum_coupling_from_node_idxs_verbose, "idx1"_a,
            "idx2"_a, "value"_a,
-           "Add a coupling value, summing with any existing value (verbose).")
+           "The same, with a message when it sums.")
       .def("add_new_coupling_from_node_idxs",
            &CouplingMatrices::add_new_coupling_from_node_idxs, "idx1"_a,
            "idx2"_a, "value"_a,
-           "Add a coupling only if it does not already exist.")
+           "Add a coupling only if it does not already exist. Returns whether "
+           "the value was written.")
+      .def("get_source_from_idx", &CouplingMatrices::get_source_from_idx, "idx1"_a,
+           "idx2"_a,
+           "Who made the coupling between two internal indices, or None when it "
+           "is not stored. It compresses the block first when couplings were "
+           "inserted one at a time.")
       .def("get_conductor_value_from_idx",
            &CouplingMatrices::get_conductor_value_from_idx, "idx1"_a, "idx2"_a,
            "Get conductance value by internal indices.")
       .def("set_conductor_value_from_idx",
            &CouplingMatrices::set_conductor_value_from_idx, "idx1"_a, "idx2"_a,
-           "value"_a, "Set conductance value by internal indices.")
+           "value"_a,
+           "Set conductance value by internal indices, as the user. Returns "
+           "whether the value was written.")
       .def(
           "get_conductor_value_pointer_from_idx",
           [](CouplingMatrices &self, Index idx1, Index idx2) {
@@ -112,6 +159,21 @@ inline void CouplingMatrices_b(nb::module_ &m) {
            &CouplingMatrices::get_conductor_value_address_from_idx, "idx1"_a,
            "idx2"_a,
            "Memory address (as int) of the conductance value.")
+      .def(
+          "sparse",
+          [](const CouplingMatrices &self, pycanha::CouplingBlock block) {
+            // A copy: the block may be uncompressed, which scipy cannot hold.
+            CouplingMatrices::SparseRowMatrix matrix = self.sparse(block);
+            matrix.makeCompressed();
+            return matrix;
+          },
+          "block"_a, "Return a copy of one block as a scipy.sparse.csr_matrix.")
+      .def("sources", &CouplingMatrices::sources, "block"_a,
+           nb::rv_policy::reference_internal,
+           "Who made each stored coupling of a block.")
+      .def("solving", &CouplingMatrices::solving,
+           "Whether a solve is running, during which a write changes values "
+           "only.")
       .def("sparse_dd_copy", &CouplingMatrices::sparse_dd_copy,
            "Return a copy of the diffusive-diffusive coupling matrix.")
       .def("sparse_db_copy", &CouplingMatrices::sparse_db_copy,
@@ -178,6 +240,20 @@ constexpr const char *coupling_sm_doc =
 // The calls of the three coupling containers on one coupling between nodes of
 // submodels. The ROOT overloads are bound before them.
 template <typename Class> void bind_submodel_couplings(nb::class_<Class> &cls) {
+  cls.def("source", nb::overload_cast<Index, Index>(&Class::source), "node_num_1"_a,
+          "node_num_2"_a,
+          "Who made the coupling between two nodes (an Origin), or None when it "
+          "is not stored.\n\n"
+          "The calls on one coupling are the user's, and the user's value always "
+          "replaces the one that was there; add_couplings, set_values and "
+          "append_couplings write as their `source` says. Outside a solve the "
+          "value takes its writer as maker and removes a formula of a lower rank "
+          "on the coupling. During a solve only the value changes. A write "
+          "through an address changes no maker.")
+      .def("source",
+           nb::overload_cast<NodeNum, NodeNum, SubmodelId, SubmodelId>(&Class::source),
+           "node_num_1"_a, "node_num_2"_a, nb::kw_only(), "submodel_1"_a,
+           "submodel_2"_a, coupling_sm_doc);
   using Value = double (Class::*)(NodeNum, NodeNum, SubmodelId, SubmodelId);
   using Write = void (Class::*)(NodeNum, NodeNum, double, SubmodelId, SubmodelId);
   cls.def("add_coupling", static_cast<Write>(&Class::add_coupling), "node_num_1"_a,
@@ -414,6 +490,7 @@ inline void RadiativeCouplings_b(nb::module_ &m) {
 inline void register_couplings(nb::module_ &m) {
   Coupling_b(m);
   CouplingSm_b(m);
+  CouplingSources_b(m);
   CouplingMatrices_b(m);
   Couplings_b(m);
   ConductiveCouplings_b(m);

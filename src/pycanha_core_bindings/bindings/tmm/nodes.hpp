@@ -14,9 +14,11 @@
 
 #include "bindings/tmm/bulk.hpp"
 #include "bindings/utils/stored_doc.hpp"
+#include "bindings/utils/value_eq.hpp"
 #include "pycanha-core/tmm/bulk.hpp"
 #include "pycanha-core/tmm/node.hpp"
 #include "pycanha-core/tmm/nodes.hpp"
+#include "pycanha-core/tmm/nodesources.hpp"
 
 namespace nb = nanobind;
 using namespace nanobind::literals; // NOLINT(build/namespaces)
@@ -193,6 +195,66 @@ inline void bind_node_values(nb::class_<Nodes> &cls) {
                   {&Nodes::get_aph, &Nodes::set_aph, &Nodes::get_aph_value_ref});
 }
 
+inline void NodeSources_b(nb::module_ &m) {
+  using pycanha::NodeOwners;
+  using pycanha::NodeQuantity;
+  using pycanha::NodeSources;
+
+  nb::enum_<NodeQuantity>(m, "NodeQuantity",
+                          "The node quantities whose maker every node records. The "
+                          "three coordinates are one, the position.")
+      .value("T", NodeQuantity::T, "Initial temperature.")
+      .value("C", NodeQuantity::C, "Thermal capacity.")
+      .value("QS", NodeQuantity::QS, "Solar heat load.")
+      .value("QA", NodeQuantity::QA, "Albedo heat load.")
+      .value("QE", NodeQuantity::QE, "Earth IR heat load.")
+      .value("QI", NodeQuantity::QI, "Internal heat load.")
+      .value("QR", NodeQuantity::QR, "Other heat load.")
+      .value("A", NodeQuantity::A, "Area.")
+      .value("POSITION", NodeQuantity::POSITION, "X, Y and Z coordinates.")
+      .value("EPS", NodeQuantity::EPS, "IR emissivity.")
+      .value("APH", NodeQuantity::APH, "Solar absorptivity.");
+  m.def("quantity_of", &pycanha::quantity_of, "attribute"_a,
+        "The quantity a node attribute belongs to: FX, FY and FZ are the "
+        "position.");
+
+  nb::class_<NodeOwners> owners(
+      m, "NodeOwners",
+      "Who made a node. A node can have more than one maker: the user can add "
+      "a node that the geometry also makes.");
+  owners
+      .def(
+          "__init__",
+          [](NodeOwners *self, bool geometry, bool file, bool user) {
+            new (self) NodeOwners{.geometry = geometry, .file = file, .user = user};
+          },
+          "geometry"_a = false, "file"_a = false, "user"_a = false, "Create it.")
+      .def_ro("geometry", &NodeOwners::geometry,
+              "A generator, such as the conduction builder.")
+      .def_ro("file", &NodeOwners::file, "A reader of a model file.")
+      .def_ro("user", &NodeOwners::user, "The user.")
+      .def("__repr__", [](const NodeOwners &self) {
+        const auto text = [](bool value) { return value ? "True" : "False"; };
+        return std::string("NodeOwners(geometry=") + text(self.geometry) +
+               ", file=" + text(self.file) + ", user=" + text(self.user) + ")";
+      });
+  utils::def_value_eq<NodeOwners>(owners);
+
+  nb::class_<NodeSources>(
+      m, "NodeSources",
+      "Who made each node and each of its quantities, by internal index (see "
+      "Nodes.sources()). Read only.")
+      .def("origin", &NodeSources::origin, "quantity"_a, "index"_a,
+           "Who made a quantity of the node at an internal index. IndexError "
+           "for a bad index.")
+      .def("size", &NodeSources::size, "quantity"_a,
+           "How many nodes the record of a quantity holds: one per node.")
+      .def("owners", &NodeSources::owners, "index"_a,
+           "Who made the node at an internal index. IndexError for a bad index.")
+      .def("memory_bytes", &NodeSources::memory_bytes,
+           "Bytes held, reserved capacity included.");
+}
+
 inline void Nodes_b(nb::module_ &m) {
   nb::class_<Nodes> cls(
       m, "Nodes",
@@ -307,6 +369,36 @@ inline void Nodes_b(nb::module_ &m) {
            "False for any other attribute.");
 
   bind_node_values(cls);
+  cls.def("owners", nb::overload_cast<NodeNum>(&Nodes::owners, nb::const_),
+          "node_num"_a,
+          "Who made a node (NodeOwners), or None when it does not exist. A node "
+          "added one at a time is the user's.")
+      .def("owners", nb::overload_cast<NodeNum, SubmodelId>(&Nodes::owners, nb::const_),
+           "node_num"_a, nb::kw_only(), "submodel"_a,
+           "The same for a node of a submodel, given by its id.")
+      .def("source",
+           nb::overload_cast<NodeNum, NodeAttribute>(&Nodes::source, nb::const_),
+           "node_num"_a, "attribute"_a,
+           "Who made a value of a node (an Origin), or None when the node does "
+           "not exist. FX, FY and FZ share one maker, the position's.\n\n"
+           "A value starts with the maker of its node, or Origin.NONE when "
+           "nobody gave it. A setter (set_T, set_qi, ...) is the user's, and the "
+           "user's value always replaces the one that was there; set_values and "
+           "add_nodes write as their `source` says. Outside a solve the value "
+           "takes its writer as maker and removes a formula of a lower rank on "
+           "it. During a solve only the value changes. A write through an "
+           "address (get_*_value_pointer) changes no maker. The maker of T is "
+           "who set the initial temperature.")
+      .def("source",
+           nb::overload_cast<NodeNum, NodeAttribute, SubmodelId>(&Nodes::source,
+                                                                 nb::const_),
+           "node_num"_a, "attribute"_a, nb::kw_only(), "submodel"_a,
+           "The same for a node of a submodel, given by its id.")
+      .def("sources", &Nodes::sources, nb::rv_policy::reference_internal,
+           "Who made every node and quantity, by internal index.")
+      .def("solving", &Nodes::solving,
+           "Whether a solve is running, during which a write changes values "
+           "only.");
   bind_submodel_registry(cls);
   bind_add_nodes(cls);
   // After the array overloads: nanobind tries overloads in order, and a list
@@ -322,6 +414,7 @@ inline void Nodes_b(nb::module_ &m) {
 inline void register_nodes(nb::module_ &m) {
   register_submodels(m);
   register_bulk_types(m);
+  NodeSources_b(m);
   Node_b(m);
   Nodes_b(m);
 }

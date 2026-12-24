@@ -15,6 +15,7 @@
 #include <vector>
 
 #include "bindings/tmm/bulk.hpp"
+#include "bindings/tmm/existing.hpp"
 #include "bindings/utils/logger.hpp"
 #include "pycanha-core/conduction/conduction.hpp"
 #include "pycanha-core/conduction/network_part.hpp"
@@ -52,15 +53,20 @@ inline void register_conduction(nb::module_& m) {
           "__init__",
           [](cond::TmmBuildOptions* self, double initial_temperature,
              bool intra_primitive_conductors, bool through_thickness_conductors,
-             bool close_full_revolution, double min_conductance) {
+             bool close_full_revolution, double min_conductance,
+             const pycanha::ExistingDataOptions& existing) {
             new (self) cond::TmmBuildOptions{
-                initial_temperature, intra_primitive_conductors,
-                through_thickness_conductors, close_full_revolution,
-                min_conductance};
+                .initial_temperature = initial_temperature,
+                .intra_primitive_conductors = intra_primitive_conductors,
+                .through_thickness_conductors = through_thickness_conductors,
+                .close_full_revolution = close_full_revolution,
+                .min_conductance = min_conductance,
+                .existing = existing};
           },
           "initial_temperature"_a = 0.0, "intra_primitive_conductors"_a = true,
           "through_thickness_conductors"_a = true,
           "close_full_revolution"_a = true, "min_conductance"_a = 0.0,
+          "existing"_a = pycanha::ExistingDataOptions{},
           "Build the option set.")
       .def_rw("initial_temperature", &cond::TmmBuildOptions::initial_temperature,
               "Temperature written to every generated node.")
@@ -77,7 +83,10 @@ inline void register_conduction(nb::module_& m) {
               "face of a primitive that spans a full revolution.")
       .def_rw("min_conductance", &cond::TmmBuildOptions::min_conductance,
               "Generated conductors at or below this value are dropped. The "
-              "default keeps everything except exact zeros.");
+              "default keeps everything except exact zeros.")
+      .def_rw("existing", &cond::TmmBuildOptions::existing,
+              "What a build into a tmm that is not empty does with what the user "
+              "or a file put there (see tmm.ExistingDataOptions).");
 
   // ---- diagnostics --------------------------------------------------------
   nb::enum_<cond::DiagnosticCode>(
@@ -166,6 +175,9 @@ inline void register_conduction(nb::module_& m) {
               "In-plane links dropped because they touch a cut face pair.")
       .def_ro("diagnostics", &cond::TmmBuildReport::diagnostics,
               "List of BuildDiagnostic entries.")
+      .def_ro("existing", &cond::TmmBuildReport::existing,
+              "What a build into a tmm that is not empty did with what was there "
+              "(see tmm.ExistingDataReport).")
       .def("__repr__", [](const cond::TmmBuildReport& r) {
         return "<TmmBuildReport nodes=" + std::to_string(r.nodes_created) +
                " conductors=" + std::to_string(r.conductors_created) +
@@ -186,8 +198,8 @@ inline void register_conduction(nb::module_& m) {
         "couplings "
         "between nodes that stay, parameters and thermal data are left "
         "untouched. A tmm that already holds nodes or conductive couplings is "
-        "rebuilt; ValueError when a node, a coupling or a formula of the user "
-        "or of a file is in the way. Same as ThermalModel.build_tmm_from_gmm.");
+        "rebuilt. Same as ThermalModel.build_tmm_from_gmm, which describes the "
+        "rebuild.");
 
   // ---- network parts ------------------------------------------------------
   using pycanha::bindings::tmm::view_of;
@@ -302,15 +314,16 @@ inline void register_conduction(nb::module_& m) {
       "Merge network parts and write them into the tmm with the bulk calls "
       "(parts are not copied). Parts whose node numbers do not interleave are "
       "appended as they are; others are merged first. A tmm that already "
-      "holds nodes or conductive couplings is rebuilt, as build_tmm_from_gmm "
-      "does.");
+      "holds nodes or conductive couplings is rebuilt with options.existing, "
+      "as ThermalModel.build_tmm_from_gmm describes.");
 
   m.def("assign_node_areas", &cond::assign_node_areas, "model"_a,
         nb::call_guard<pycanha::bindings::utils::LogDrainGuard>(),
         "Set the node area `a` from the model's triangulation: the area of "
         "every triangulated face on an active side, summed per node. This "
-        "triangulates the gmm; build_tmm_from_gmm never sets `a`. Returns a "
-        "BulkReport.");
+        "triangulates the gmm; build_tmm_from_gmm never sets `a`. An area the "
+        "user or a file set stays, and is counted in BulkReport.kept, which is "
+        "what it returns.");
 
   // ---- link-level services ------------------------------------------------
   nb::class_<cond::FacePairLink>(

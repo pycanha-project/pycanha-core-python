@@ -80,6 +80,9 @@ inline void register_origin(nb::module_ &m) {
       .value("USER", OriginRank::user, "What the user sets by hand.");
 
   m.def("rank", &pycanha::rank, "origin"_a, "The precedence rank of an origin.");
+  m.def("may_overwrite", &pycanha::may_overwrite, "producer"_a, "stored"_a,
+        "Whether a producer may write a stored value: when the value's maker "
+        "ranks at most as high. A producer can always rewrite its own values.");
 }
 
 inline void register_tables(nb::module_ &m) {
@@ -221,6 +224,9 @@ inline void register_parameters(nb::module_ &m) {
       .def("contains", &Parameters::contains, "name"_a,
            "Check whether a parameter with the given name exists.")
       .def("size", &Parameters::size, "Return the number of stored parameters.")
+      .def("get_structure_version", &Parameters::get_structure_version,
+           "Changes whenever a parameter or a table is added, removed or "
+           "resized; new values leave it unchanged.")
       .def("get_idx", &Parameters::get_idx, "name"_a,
            "Get the internal index of a parameter by name, or None.")
       .def("get_size_of_parameter", &Parameters::get_size_of_parameter,
@@ -251,7 +257,7 @@ inline void register_parameters(nb::module_ &m) {
            "during a solve.")
       .def("add_generated_table", &Parameters::add_generated_table, "origin"_a,
            "name"_a, "lookup_table"_a, "evaluated_at"_a = "",
-           "Add a table as a generator (any origin but USER and NONE).\n\n"
+           "Add a table as a generator (ValueError for the origin USER).\n\n"
            "A table of the same name whose origin ranks higher (user over file "
            "over generated) stays, with a WARN; one that ranks the same or "
            "lower has its data and origin replaced.")
@@ -869,8 +875,8 @@ inline void register_formulas(nb::module_ &m) {
               "Not added: the target already had a formula whose origin ranks "
               "higher, which stays.")
       .def_ro("kept_value", &GenerationReport::kept_value,
-              "Not added: the target is a coupling whose value was made by an "
-              "origin that ranks higher, which stays.")
+              "Not added: the value of the target was made by an origin that "
+              "ranks higher, which stays.")
       .def_prop_ro(
           "failed",
           [](nb::handle_t<GenerationReport> self) {
@@ -1023,11 +1029,11 @@ inline void register_formulas(nb::module_ &m) {
             return self.add_generated_formulas(origin, formulas);
           },
           "origin"_a, "formulas"_a, nb::keep_alive<0, 1>(),
-          "Add the formulas a generator writes, in order, with its origin (any "
-          "but USER and NONE, which raise ValueError).\n\n"
-          "Origins rank user over file over generated. A target whose formula, "
-          "or whose value when it is a coupling, ranks higher keeps it and the "
-          "new formula is dropped. Otherwise a formula already on the target is "
+          "Add the formulas a generator writes, in order, with its origin "
+          "(ValueError for USER and NONE).\n\n"
+          "Origins rank user over file over generated. A target whose formula "
+          "or value was made by a higher rank keeps it and the new formula is "
+          "dropped. Otherwise a formula already on the target is "
           "removed and the new one goes to the end of the list. A formula that "
           "is refused is skipped and reported. One WARN per call sums up the "
           "collisions and failures.")

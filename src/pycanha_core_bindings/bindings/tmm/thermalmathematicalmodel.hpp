@@ -19,6 +19,7 @@
 #include "bindings/tmm/couplings.hpp"
 #include "bindings/tmm/thermalnetwork.hpp"
 #include "bindings/utils/logger.hpp"
+#include "bindings/utils/value_eq.hpp"
 #include "pycanha-core/conduction/options.hpp"
 #include "pycanha-core/globals.hpp"
 #include "pycanha-core/io/esatan.hpp"
@@ -32,6 +33,7 @@
 #include "pycanha-core/thermaldata/thermaldata.hpp"
 #include "pycanha-core/tmm/bulk.hpp"
 #include "pycanha-core/tmm/conductivecouplings.hpp"
+#include "pycanha-core/tmm/modelstatus.hpp"
 #include "pycanha-core/tmm/coupling.hpp"
 #include "pycanha-core/tmm/radiativecouplings.hpp"
 #include "pycanha-core/tmm/node.hpp"
@@ -329,8 +331,27 @@ inline void register_thermal_model(nb::module_ &m) {
            "through-thickness conductors the conductively active ones imply. "
            "Capacities are exact for the geometry; nothing is triangulated "
            "unless an item is cut. The node area is not set: see "
-           "pycanha_core.conduction.assign_node_areas. A tmm that is not empty is "
-           "rebuilt. Returns a TmmBuildReport. See pycanha_core.conduction.");
+           "pycanha_core.conduction.assign_node_areas. Returns a "
+           "TmmBuildReport.\n\n"
+           "A tmm that already holds nodes or conductive couplings is rebuilt: "
+           "the nodes, conductive couplings and formulas the builder made "
+           "before and no longer makes go, and the new ones come in; "
+           "everything of the user, of a file or of another generator stays. A "
+           "node the builder makes again keeps its type and temperature. Its "
+           "capacity and position, and the couplings the builder makes again, "
+           "take the builder's values unless the user or a file gave them. "
+           "options.existing says otherwise, and what to do with the couplings "
+           "and formulas of the user or a file that use what the builder no "
+           "longer makes, and with node numbers they also made: by default "
+           "both raise ValueError, listing them, and nothing is written.\n\n"
+           "When the same nodes and couplings result (another size, thickness "
+           "or material on the same mesh) only values are written, in place, "
+           "and a solver initialised before solves again without initialize(); "
+           "see TmmBuildReport.existing.in_place and Solver.is_initialized(). A "
+           "formula of the user on something the builder writes stays, and runs "
+           "again at the start of the next solve. A RadiativeRetracer reads the "
+           "geometry when it is made: after a change of shape, position or "
+           "optical properties, make a new one.");
   bind_flatten_and_copy(cls);
   cls.def("copy", &ThermalModel::copy, "new_name"_a = nb::none(),
           "with_thermal_data"_a = false,
@@ -350,26 +371,27 @@ void bind_model_couplings_of(nb::class_<pycanha::ThermalMathematicalModel> &cls,
   cls.def(
          name,
          [](ThermalMathematicalModel &self, const InArray<Number> &node_1,
-            const InArray<Number> &node_2, const DoubleArray &values, CouplingMerge merge) {
+            const InArray<Number> &node_2, const DoubleArray &values, CouplingMerge merge,
+            Origin source) {
            return (self.*Container)().add_couplings(span_of(node_1), span_of(node_2),
-                                                    span_of(values), merge);
+                                                    span_of(values), merge, source);
          },
          "node_1"_a, "node_2"_a, "values"_a, "merge"_a = CouplingMerge::OVERWRITE,
-         nb::call_guard<pycanha::bindings::utils::LogDrainGuard>(), add_couplings_doc)
+         nb::kw_only(), "source"_a = Origin::user, nb::call_guard<pycanha::bindings::utils::LogDrainGuard>(), add_couplings_doc)
       .def(
           name,
           [](ThermalMathematicalModel &self, const InArray<Number> &node_1,
              const InArray<Number> &node_2, const DoubleArray &values, CouplingMerge merge,
-             const SubmodelArg &submodel_1, const SubmodelArg &submodel_2) {
+             const SubmodelArg &submodel_1, const SubmodelArg &submodel_2, Origin source) {
             return with_submodels(submodel_1, submodel_2, node_1.shape(0),
                                   [&](const auto &ids_1, const auto &ids_2) {
                                     return (self.*Container)().add_couplings(
                                         span_of(node_1), span_of(node_2), span_of(values),
-                                        merge, ids_1, ids_2);
+                                        merge, ids_1, ids_2, source);
                                   });
           },
           "node_1"_a, "node_2"_a, "values"_a, "merge"_a = CouplingMerge::OVERWRITE,
-          nb::kw_only(), "submodel_1"_a, "submodel_2"_a,
+          nb::kw_only(), "submodel_1"_a, "submodel_2"_a, "source"_a = Origin::user,
           nb::call_guard<pycanha::bindings::utils::LogDrainGuard>(), add_couplings_sm_doc);
 }
 
@@ -390,6 +412,26 @@ inline void register_thermal_mathematical_model(nb::module_ &m) {
   using pycanha::solvers::SolverRegistry;
 
   register_entities_helper(m);
+
+  using pycanha::ModelStatus;
+  nb::class_<ModelStatus> status(
+      m, "ModelStatus",
+      "The counters of what solvers and compiled formulas are built on, as "
+      "ThermalMathematicalModel.status() gives them.\n\n"
+      "A counter grows when its part changes and never goes back. New values "
+      "(of couplings, capacities, temperatures, loads or parameters) move "
+      "none. Two equal statuses of one model therefore mean that everything "
+      "built on the first still holds.");
+  status
+      .def_ro("structure", &ModelStatus::structure,
+              "The StructureVersions of the nodes and the stored couplings.")
+      .def_ro("formulas", &ModelStatus::formulas,
+              "The formulas added, removed or moved (see "
+              "Formulas.structure_version()).")
+      .def_ro("parameters", &ModelStatus::parameters,
+              "The parameters and tables added, removed or resized (see "
+              "Parameters.get_structure_version()).");
+  utils::def_value_eq<ModelStatus>(status);
 
   nb::class_<ESATANReader>(m, "ESATANReader",
                            "Reader for ESATAN TMD thermal model files.")
@@ -494,6 +536,10 @@ inline void register_thermal_mathematical_model(nb::module_ &m) {
           },
           nb::rv_policy::reference_internal,
           "Reference to the associated SolverRegistry.")
+      .def("status", &ThermalMathematicalModel::status,
+           "The counters of the model as it is now (see ModelStatus): its nodes, "
+           "couplings, formulas and parameters. To know whether a solver must be "
+           "initialised again, ask the solver: Solver.is_initialized().")
       .def("structure_versions", &ThermalMathematicalModel::structure_versions,
            "Structure versions of the nodes and of the conductive and radiative "
            "couplings (see StructureVersions). Solvers compare them with the "

@@ -381,3 +381,17 @@ def test_view_factors_written_into_a_model_with_a_submodel(device):
     stored = model.radiative_couplings.get_coupling_value(1, 2, submodel_1=panel, submodel_2=panel)
     assert stored == pytest.approx(expected, rel=0.02)
     assert model.radiative_couplings.get_coupling_value(1, 2) == 0.0
+
+
+@pytest.mark.parametrize("source", [pcc.parameters.Origin.USER, pcc.parameters.Origin.RADIATIVE])
+def test_couplings_written_by_hand_from_a_trace(device, source):
+    """A retracer replaces them only when they are written as radiative."""
+    model = make_tmm([300.0])
+    model.add_radiative_couplings(
+        np.array([1]), np.array([SPACE]), np.array([0.123]), source=source
+    )
+    retracer = rad.RadiativeRetracer(device, lone_plate(), model, SPACE, options())
+    retracer.initialize()
+    replaced = source == pcc.parameters.Origin.RADIATIVE
+    assert coupling(model) == pytest.approx(emissivity(300.0) if replaced else 0.123, rel=1e-6)
+    assert model.radiative_couplings.source(1, SPACE) == source

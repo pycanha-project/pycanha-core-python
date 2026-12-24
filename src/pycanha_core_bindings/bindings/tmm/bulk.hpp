@@ -20,6 +20,7 @@
 #include "bindings/tmm/arrays.hpp"
 #include "bindings/tmm/submodels.hpp"
 #include "bindings/utils/logger.hpp"
+#include "pycanha-core/parameters/origin.hpp"
 #include "pycanha-core/tmm/bulk.hpp"
 #include "pycanha-core/tmm/node.hpp"
 
@@ -62,6 +63,10 @@ inline void register_bulk_types(nb::module_ &m) {
       .def_ro("merged", &BulkReport::merged,
               "Couplings only: accepted entries that met an existing coupling, "
               "or an earlier entry of the same call, resolved by the merge mode.")
+      .def_ro("kept", &BulkReport::kept,
+              "Accepted entries that left the value as it was, because its maker "
+              "ranks above the source of the call (user over file over "
+              "generated). Their values are dropped.")
       .def_ro("rejected", &BulkReport::rejected,
               "Entries dropped: unknown or duplicated node, bad value, ...")
       .def_ro("first_rejections", &BulkReport::first_rejections,
@@ -69,6 +74,7 @@ inline void register_bulk_types(nb::module_ &m) {
       .def("__repr__", [](const BulkReport &report) {
         return "<BulkReport accepted=" + std::to_string(report.accepted) +
                " merged=" + std::to_string(report.merged) +
+               " kept=" + std::to_string(report.kept) +
                " rejected=" + std::to_string(report.rejected) + ">";
       });
 
@@ -109,7 +115,8 @@ constexpr const char *add_nodes_doc =
     "binding are invalidated.\n\n"
     "`submodel` is one submodel id for the batch (0, ROOT, by default) or an "
     "array with one per node; an entry for a submodel that does not exist is "
-    "rejected.";
+    "rejected. `source` says who makes the nodes: they and the values given "
+    "take it as their maker (see owners() and source()).";
 
 // add_nodes(numbers, type, T, C, qs, ...) of the nodes, the network and the
 // model.
@@ -123,7 +130,7 @@ template <typename Class> void bind_add_nodes(nb::class_<Class> &cls) {
                 const OptionalDoubleArray &qr, const OptionalDoubleArray &a,
                 const OptionalDoubleArray &fx, const OptionalDoubleArray &fy,
                 const OptionalDoubleArray &fz, const OptionalDoubleArray &eps,
-                const OptionalDoubleArray &aph, const SubmodelArg &submodel) {
+                const OptionalDoubleArray &aph, const SubmodelArg &submodel, Origin source) {
         const NodeBatch batch{.type = static_cast<char>(type),
                               .numbers = span_of(numbers),
                               .temperature = span_of(T),
@@ -138,14 +145,15 @@ template <typename Class> void bind_add_nodes(nb::class_<Class> &cls) {
                               .fy = span_of(fy),
                               .fz = span_of(fz),
                               .eps = span_of(eps),
-                              .aph = span_of(aph)};
+                              .aph = span_of(aph),
+                              .source = source};
         return with_submodels(submodel, [&](const auto &...ids) { return self.add_nodes(batch, ids...); });
       },
       "numbers"_a, "type"_a = NodeType::DIFFUSIVE_NODE, "T"_a = nb::none(), "C"_a = nb::none(),
       "qs"_a = nb::none(), "qa"_a = nb::none(), "qe"_a = nb::none(), "qi"_a = nb::none(),
       "qr"_a = nb::none(), "a"_a = nb::none(), "fx"_a = nb::none(), "fy"_a = nb::none(),
       "fz"_a = nb::none(), "eps"_a = nb::none(), "aph"_a = nb::none(), nb::kw_only(),
-      "submodel"_a = 0, nb::call_guard<pycanha::bindings::utils::LogDrainGuard>(), add_nodes_doc);
+      "submodel"_a = 0, "source"_a = Origin::user, nb::call_guard<pycanha::bindings::utils::LogDrainGuard>(), add_nodes_doc);
 }
 
 constexpr const char *add_couplings_doc =
@@ -158,7 +166,13 @@ constexpr const char *add_couplings_doc =
     "they are sorted and merged in place. A coupling that already exists, or "
     "that the call gives twice, is resolved by `merge` (OVERWRITE by default, "
     "as add_coupling). Dropped, and reported: an unknown node, the same node "
-    "on both ends, a negative or non-finite value.";
+    "on both ends, a negative or non-finite value.\n\n"
+    "`source` says who writes, the user by default. It may write new couplings "
+    "and those whose maker does not rank higher (user over file over "
+    "generated), and becomes their maker; the others keep their value and are "
+    "counted in BulkReport.kept. Write couplings computed from a radiative "
+    "trace with Origin.RADIATIVE. Outside a solve, a value also removes a "
+    "formula of a lower rank on its coupling.";
 
 constexpr const char *add_couplings_sm_doc =
     "The same for nodes of submodels. `submodel_1` and `submodel_2` are the "
@@ -173,21 +187,22 @@ constexpr const char *append_couplings_doc =
     "entries must be strictly increasing in (lower index, higher index) "
     "and come after every coupling already stored; the order is checked "
     "and a call that breaks it, or holds an index outside the int32 range, "
-    "is rejected whole.";
+    "is rejected whole. The couplings take `source` as their maker.";
 
 constexpr const char *coupling_get_values_doc =
     "Values of many couplings; a missing coupling or node reads as NaN.";
 
 constexpr const char *coupling_set_values_doc =
     "Change the values of existing couplings; a missing coupling or node, "
-    "or a negative value, is skipped and reported.";
+    "or a negative value, is skipped and reported. `source` as in "
+    "add_couplings.";
 
 // append_couplings of the coupling containers and of CouplingMatrices.
 template <typename Class> void bind_append_couplings(nb::class_<Class> &cls) {
   cls.def(
           "append_couplings",
           [](Class &self, const InArray<std::int64_t> &idx_1, const InArray<std::int64_t> &idx_2,
-             const DoubleArray &values, std::int32_t offset) {
+             const DoubleArray &values, std::int32_t offset, Origin source) {
             BulkReport out_of_range;
             const auto narrowed_1 = narrow_indices(span_of(idx_1), out_of_range);
             if (!narrowed_1.has_value()) {
@@ -201,22 +216,22 @@ template <typename Class> void bind_append_couplings(nb::class_<Class> &cls) {
                                                                   .idx_2 = *narrowed_2,
                                                                   .values = span_of(values),
                                                                   .offset = offset}};
-            return self.append_couplings(chunks);
+            return self.append_couplings(chunks, source);
           },
-          "idx_1"_a, "idx_2"_a, "values"_a, "offset"_a = 0,
-          nb::call_guard<pycanha::bindings::utils::LogDrainGuard>(), append_couplings_doc)
+          "idx_1"_a, "idx_2"_a, "values"_a, "offset"_a = 0, nb::kw_only(),
+          "source"_a = Origin::user, nb::call_guard<pycanha::bindings::utils::LogDrainGuard>(), append_couplings_doc)
       .def(
           "append_couplings",
           [](Class &self, const InArray<std::int32_t> &idx_1, const InArray<std::int32_t> &idx_2,
-             const DoubleArray &values, std::int32_t offset) {
+             const DoubleArray &values, std::int32_t offset, Origin source) {
             const std::vector<CouplingChunk> chunks{CouplingChunk{.idx_1 = span_of(idx_1),
                                                                   .idx_2 = span_of(idx_2),
                                                                   .values = span_of(values),
                                                                   .offset = offset}};
-            return self.append_couplings(chunks);
+            return self.append_couplings(chunks, source);
           },
-          "idx_1"_a, "idx_2"_a, "values"_a, "offset"_a = 0,
-          nb::call_guard<pycanha::bindings::utils::LogDrainGuard>(), append_couplings_doc);
+          "idx_1"_a, "idx_2"_a, "values"_a, "offset"_a = 0, nb::kw_only(),
+          "source"_a = Origin::user, nb::call_guard<pycanha::bindings::utils::LogDrainGuard>(), append_couplings_doc);
 }
 
 // The bulk coupling methods of Couplings, ConductiveCouplings and
@@ -227,48 +242,52 @@ template <typename Class> void bind_bulk_couplings(nb::class_<Class> &cls) {
   cls.def(
          "add_couplings",
          [](Class &self, const InArray<NodeNum> &node_1, const InArray<NodeNum> &node_2,
-            const DoubleArray &values, CouplingMerge merge) {
-           return self.add_couplings(span_of(node_1), span_of(node_2), span_of(values), merge);
+            const DoubleArray &values, CouplingMerge merge, Origin source) {
+           return self.add_couplings(span_of(node_1), span_of(node_2), span_of(values), merge,
+                                      source);
          },
          "node_1"_a, "node_2"_a, "values"_a, "merge"_a = CouplingMerge::OVERWRITE,
+         nb::kw_only(), "source"_a = Origin::user,
          nb::call_guard<pycanha::bindings::utils::LogDrainGuard>(), add_couplings_doc)
       .def(
           "add_couplings",
           [](Class &self, const InArray<std::int32_t> &node_1, const InArray<std::int32_t> &node_2,
-             const DoubleArray &values, CouplingMerge merge) {
-            return self.add_couplings(span_of(node_1), span_of(node_2), span_of(values), merge);
+             const DoubleArray &values, CouplingMerge merge, Origin source) {
+            return self.add_couplings(span_of(node_1), span_of(node_2), span_of(values), merge,
+                                      source);
           },
           "node_1"_a, "node_2"_a, "values"_a, "merge"_a = CouplingMerge::OVERWRITE,
+          nb::kw_only(), "source"_a = Origin::user,
           nb::call_guard<pycanha::bindings::utils::LogDrainGuard>(), add_couplings_doc)
       .def(
           "add_couplings",
           [](Class &self, const InArray<NodeNum> &node_1, const InArray<NodeNum> &node_2,
              const DoubleArray &values, CouplingMerge merge, const SubmodelArg &submodel_1,
-             const SubmodelArg &submodel_2) {
+             const SubmodelArg &submodel_2, Origin source) {
             return with_submodels(submodel_1, submodel_2, node_1.shape(0),
                                   [&](const auto &ids_1, const auto &ids_2) {
                                     return self.add_couplings(span_of(node_1), span_of(node_2),
                                                               span_of(values), merge, ids_1,
-                                                              ids_2);
+                                                              ids_2, source);
                                   });
           },
           "node_1"_a, "node_2"_a, "values"_a, "merge"_a = CouplingMerge::OVERWRITE,
-          nb::kw_only(), "submodel_1"_a, "submodel_2"_a,
+          nb::kw_only(), "submodel_1"_a, "submodel_2"_a, "source"_a = Origin::user,
           nb::call_guard<pycanha::bindings::utils::LogDrainGuard>(), add_couplings_sm_doc)
       .def(
           "add_couplings",
           [](Class &self, const InArray<std::int32_t> &node_1, const InArray<std::int32_t> &node_2,
              const DoubleArray &values, CouplingMerge merge, const SubmodelArg &submodel_1,
-             const SubmodelArg &submodel_2) {
+             const SubmodelArg &submodel_2, Origin source) {
             return with_submodels(submodel_1, submodel_2, node_1.shape(0),
                                   [&](const auto &ids_1, const auto &ids_2) {
                                     return self.add_couplings(span_of(node_1), span_of(node_2),
                                                               span_of(values), merge, ids_1,
-                                                              ids_2);
+                                                              ids_2, source);
                                   });
           },
           "node_1"_a, "node_2"_a, "values"_a, "merge"_a = CouplingMerge::OVERWRITE,
-          nb::kw_only(), "submodel_1"_a, "submodel_2"_a,
+          nb::kw_only(), "submodel_1"_a, "submodel_2"_a, "source"_a = Origin::user,
           nb::call_guard<pycanha::bindings::utils::LogDrainGuard>(), add_couplings_sm_doc);
   bind_append_couplings(cls);
   cls.def(
@@ -298,23 +317,25 @@ template <typename Class> void bind_bulk_couplings(nb::class_<Class> &cls) {
       .def(
           "set_values",
           [](Class &self, const InArray<NodeNum> &node_1, const InArray<NodeNum> &node_2,
-             const DoubleArray &values) {
-            return self.set_values(span_of(node_1), span_of(node_2), span_of(values));
+             const DoubleArray &values, Origin source) {
+            return self.set_values(span_of(node_1), span_of(node_2), span_of(values), source);
           },
-          "node_1"_a, "node_2"_a, "values"_a,
+          "node_1"_a, "node_2"_a, "values"_a, nb::kw_only(), "source"_a = Origin::user,
           nb::call_guard<pycanha::bindings::utils::LogDrainGuard>(), coupling_set_values_doc)
       .def(
           "set_values",
           [](Class &self, const InArray<NodeNum> &node_1, const InArray<NodeNum> &node_2,
              const DoubleArray &values, const SubmodelArg &submodel_1,
-             const SubmodelArg &submodel_2) {
+             const SubmodelArg &submodel_2, Origin source) {
             return with_submodels(submodel_1, submodel_2, node_1.shape(0),
                                   [&](const auto &ids_1, const auto &ids_2) {
                                     return self.set_values(span_of(node_1), span_of(node_2),
-                                                           span_of(values), ids_1, ids_2);
+                                                           span_of(values), ids_1, ids_2,
+                                                           source);
                                   });
           },
           "node_1"_a, "node_2"_a, "values"_a, nb::kw_only(), "submodel_1"_a, "submodel_2"_a,
+          "source"_a = Origin::user,
           nb::call_guard<pycanha::bindings::utils::LogDrainGuard>(),
           "The same for nodes of submodels, given as in add_couplings.")
       .def(
@@ -357,7 +378,12 @@ constexpr const char *set_types_doc =
 constexpr const char *node_set_values_doc =
     "Set one attribute of many nodes. Unknown nodes are skipped and reported; "
     "for a node given twice the last value wins. `submodel` is one submodel id, "
-    "or an array with one per node.";
+    "or an array with one per node.\n\n"
+    "`source` says who writes, the user by default. A value whose maker ranks "
+    "higher (user over file over generated) stays and is counted in "
+    "BulkReport.kept; inside a solve every temperature is taken. Outside a "
+    "solve the values take `source` as their maker (see source()), and a "
+    "formula of a lower rank on them is removed.";
 
 constexpr const char *node_get_values_doc =
     "One attribute of the given nodes (NaN for an unknown one), or of every "
@@ -391,12 +417,14 @@ template <typename Class> void bind_bulk_node_values(nb::class_<Class> &cls) {
       .def(
           "set_values",
           [](Class &self, NodeAttribute attribute, const InArray<NodeNum> &node_nums,
-             const DoubleArray &values, const SubmodelArg &submodel) {
+             const DoubleArray &values, const SubmodelArg &submodel, Origin source) {
             return with_submodels(submodel, [&](const auto &...ids) {
-              return self.set_values(attribute, span_of(node_nums), span_of(values), ids...);
+              return self.set_values(attribute, span_of(node_nums), span_of(values), ids...,
+                                     source);
             });
           },
           "attribute"_a, "node_nums"_a, "values"_a, nb::kw_only(), "submodel"_a = 0,
+          "source"_a = Origin::user,
           nb::call_guard<pycanha::bindings::utils::LogDrainGuard>(), node_set_values_doc)
       .def(
           "set_types",
