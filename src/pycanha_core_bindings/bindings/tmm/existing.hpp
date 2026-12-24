@@ -7,7 +7,7 @@
 #include "pycanha-core/tmm/networkmerge.hpp"
 
 namespace nb = nanobind;
-using namespace nanobind::literals; // NOLINT(build/namespaces)
+using nanobind::literals::operator""_a;
 
 namespace pycanha::bindings::tmm {
 

@@ -122,6 +122,40 @@ columns.
    :members:
    :exclude-members: __dict__, __weakref__, __module__
 
+Couplings that follow the temperature
+-------------------------------------
+
+With a temperature-dependent emissivity, the radiative couplings depend on the
+solution. A :class:`RadiativeRetracer` traces them again during the solve.
+
+.. code-block:: python
+
+   options = pcc.radiative.RetracerOptions(retrace_dT=5.0)  # [K]
+   retracer = pcc.radiative.RadiativeRetracer(device, tm.gmm, tm.tmm, space_node, options)
+   retracer.initialize()
+   solver.set_retracer(retracer)
+   solver.initialize()
+   solver.solve()
+
+.. autoclass:: RadiativeRetracer
+   :members:
+   :special-members: __init__
+   :show-inheritance:
+   :exclude-members: __dict__, __weakref__, __module__
+
+.. autoclass:: RetracerOptions
+   :members:
+   :special-members: __init__
+   :exclude-members: __dict__, __weakref__, __module__
+
+.. autoclass:: RetracerStatistics
+   :members:
+   :exclude-members: __dict__, __weakref__, __module__
+
+.. autoclass:: PatternState
+   :members:
+   :undoc-members:
+
 Memory sizing
 -------------
 

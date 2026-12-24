@@ -9,11 +9,6 @@ the coordinate transformations and the hierarchy that holds them.
 Primitives
 ----------
 
-.. autoclass:: Primitive
-   :members:
-   :special-members: __init__
-   :exclude-members: __dict__, __weakref__, __module__
-
 .. autoclass:: Triangle
    :members:
    :special-members: __init__
@@ -91,12 +86,22 @@ Meshes
    :special-members: __init__
    :exclude-members: __dict__, __weakref__, __module__
 
-.. autoclass:: TriMesh
+.. autoclass:: MeshOptions
    :members:
    :special-members: __init__
    :exclude-members: __dict__, __weakref__, __module__
 
-.. autoclass:: TriMeshModel
+.. autoclass:: UvMesher
+   :members:
+   :special-members: __init__
+   :exclude-members: __dict__, __weakref__, __module__
+
+.. autoclass:: TriMeshD
+   :members:
+   :special-members: __init__
+   :exclude-members: __dict__, __weakref__, __module__
+
+.. autoclass:: TriMeshF
    :members:
    :special-members: __init__
    :exclude-members: __dict__, __weakref__, __module__
@@ -118,6 +123,24 @@ conduction builder takes its thermal capacities from these areas.
    :exclude-members: __dict__, __weakref__, __module__
 
 .. autofunction:: face_pair_geometry
+
+Materials
+---------
+
+.. autoclass:: BulkMaterial
+   :members:
+   :special-members: __init__
+   :exclude-members: __dict__, __weakref__, __module__
+
+.. autoclass:: OpticalMaterial
+   :members:
+   :special-members: __init__
+   :exclude-members: __dict__, __weakref__, __module__
+
+.. autoclass:: Color
+   :members:
+   :special-members: __init__
+   :exclude-members: __dict__, __weakref__, __module__
 
 Transformations
 ---------------
@@ -153,22 +176,32 @@ Geometry hierarchy
    :show-inheritance:
    :exclude-members: __dict__, __weakref__, __module__
 
+.. autoclass:: CutSense
+   :members:
+   :undoc-members:
+
+.. autofunction:: is_closed_solid
+
 .. autoclass:: GeometryModel
    :members:
    :special-members: __init__
    :exclude-members: __dict__, __weakref__, __module__
 
-Mesh utility functions
-----------------------
+Functions on primitives and meshes
+----------------------------------
 
-.. autofunction:: cdt_trimesher
+.. autofunction:: transform
 
-.. autofunction:: create_2d_rectangular_mesh
+.. autofunction:: distance
 
-.. autofunction:: create_2d_quadrilateral_mesh
+.. autofunction:: compute_areas
 
-.. autofunction:: create_2d_triangular_mesh
+.. autofunction:: compute_centroids
 
-.. autofunction:: create_2d_triangular_only_mesh
+.. autofunction:: compute_face_normals
 
-.. autofunction:: create_2d_disc_mesh
+.. autofunction:: bounding_box
+
+.. autofunction:: is_watertight
+
+.. autofunction:: has_consistent_face_ids

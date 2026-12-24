@@ -27,7 +27,7 @@
 #include "pycanha-core/tmm/thermalmathematicalmodel.hpp"
 
 namespace nb = nanobind;
-using namespace nanobind::literals; // NOLINT(build/namespaces)
+using nanobind::literals::operator""_a;
 
 namespace pycanha::bindings::solvers {
 

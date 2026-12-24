@@ -1083,9 +1083,11 @@ inline void register_formulas(nb::module_ &m) {
            "entity"_a)
       .def("find", nb::overload_cast<const Entity &>(&Formulas::find, nb::const_),
            "entity"_a, nb::keep_alive<0, 1>(),
+           nb::sig("def find(self, entity: Entity) -> Formula | None"),
            "The formula whose target is `entity`, built for this call, or None.")
       .def("find", nb::overload_cast<std::string_view>(&Formulas::find, nb::const_),
            "entity"_a, nb::keep_alive<0, 1>(),
+           nb::sig("def find(self, entity: str) -> Formula | None"),
            "The formula of a target given as text, or None.")
       .def("remove_formula",
            nb::overload_cast<const Entity &>(&Formulas::remove_formula),

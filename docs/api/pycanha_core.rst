@@ -27,6 +27,24 @@ Utilities
    backend, which also needs macOS 15.5 or newer: see
    :func:`pycanha_core.solvers.accelerate_available`).
 
+Threads
+-------
+
+Two counts for the whole process: one for the solvers and the formulas, one for
+everything else.
+
+.. autofunction:: solver_threads
+
+.. autofunction:: application_threads
+
+.. autofunction:: set_threads
+
+.. autofunction:: set_solver_threads
+
+.. autofunction:: set_application_threads
+
+.. autofunction:: physical_cores
+
 Convenience exports
 -------------------
 

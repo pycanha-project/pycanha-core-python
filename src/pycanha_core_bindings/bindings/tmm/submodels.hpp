@@ -27,7 +27,7 @@
 #include "pycanha-core/tmm/submodels.hpp"
 
 namespace nb = nanobind;
-using namespace nanobind::literals; // NOLINT(build/namespaces)
+using nanobind::literals::operator""_a;
 
 // A submodel id is a plain int in Python. An int that does not fit an id is no
 // match for the argument (TypeError).

@@ -255,14 +255,17 @@ inline void register_solver_base(nb::module_ &m) {
           [](Solver &self, nb::handle retracer) {
             self.set_retracer(retracer.is_none() ? nullptr : retracer_from(retracer));
           },
-          "retracer"_a.none().sig("Retracer | None"),
+          "retracer"_a.none(),
+          nb::sig("def set_retracer(self, retracer: Retracer | None) -> None"),
           "Attach a retracer, which recomputes radiative couplings during the "
           "solve (see Retracer), or detach it with None. The solver keeps it "
           "alive.\n\n"
           "Raises ValueError for JacobianPropagation, whose sensitivities do "
           "not include couplings that depend on the temperatures through a "
           "retracer, and on a solver initialised with fixed_couplings.")
-      .def_prop_ro("retracer", &Solver::retracer, "The attached retracer, or None.")
+      .def_prop_ro("retracer", &Solver::retracer,
+                   nb::sig("def retracer(self) -> Retracer | None"),
+                   "The attached retracer, or None.")
       .def_prop_ro("converged", &Solver::converged,
                    "The last solve() converged in every iteration loop.")
       .def(

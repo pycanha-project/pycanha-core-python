@@ -23,6 +23,7 @@ pycanha_core\.parameters\.Entity\.capacity
 pycanha_core\.parameters\.Entity\.conductive
 pycanha_core\.parameters\.Entity\.earth_ir
 pycanha_core\.parameters\.Entity\.from_internal_symbol
+pycanha_core\.parameters\.Entity\.from_keys
 pycanha_core\.parameters\.Entity\.from_string
 pycanha_core\.parameters\.Entity\.gl
 pycanha_core\.parameters\.Entity\.gr
@@ -40,6 +41,7 @@ pycanha_core\.parameters\.Entity\.t
 pycanha_core\.parameters\.Entity\.temperature
 pycanha_core\.radiative\.Device\.create
 pycanha_core\.solvers\.Settings\.from_dict
+pycanha_core\.tmm\.SubmodelRegistry\.normalize
 
 # A class without a bound constructor gets nanobind's __init__, which takes
 # (*args, **kwargs) and refuses every call; its stub declares none.
