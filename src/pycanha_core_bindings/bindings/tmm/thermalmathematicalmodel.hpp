@@ -16,6 +16,8 @@
 
 #include "bindings/parameters/callables.hpp"
 #include "bindings/tmm/bulk.hpp"
+#include "bindings/tmm/couplings.hpp"
+#include "bindings/tmm/thermalnetwork.hpp"
 #include "bindings/utils/logger.hpp"
 #include "pycanha-core/conduction/options.hpp"
 #include "pycanha-core/globals.hpp"
@@ -79,6 +81,7 @@ inline void register_thermal_data(nb::module_ &m) {
 
 inline void register_entities_helper(nb::module_ &m) {
   using pycanha::EntitiesHelper;
+  const char *one_node_doc = "The same for a node of a submodel, given by its id.";
 
   nb::class_<EntitiesHelper>(
       m, "EntitiesHelper",
@@ -126,7 +129,50 @@ inline void register_entities_helper(nb::module_ &m) {
            nb::overload_cast<NodeNum, NodeNum>(
                &EntitiesHelper::radiative_coupling, nb::const_),
            "node_num_1"_a, "node_num_2"_a, nb::keep_alive<0, 1>(),
-           "Create a radiative-coupling entity.");
+           "Create a radiative-coupling entity.")
+      .def("attribute",
+           nb::overload_cast<std::string_view, NodeNum, SubmodelId>(
+               &EntitiesHelper::attribute, nb::const_),
+           "token"_a, "node_num"_a, nb::kw_only(), "submodel"_a,
+           nb::keep_alive<0, 1>(), one_node_doc)
+      .def("temperature",
+           nb::overload_cast<NodeNum, SubmodelId>(&EntitiesHelper::temperature, nb::const_),
+           "node_num"_a, nb::kw_only(), "submodel"_a, nb::keep_alive<0, 1>(),
+           one_node_doc)
+      .def("capacity",
+           nb::overload_cast<NodeNum, SubmodelId>(&EntitiesHelper::capacity, nb::const_),
+           "node_num"_a, nb::kw_only(), "submodel"_a, nb::keep_alive<0, 1>(),
+           one_node_doc)
+      .def("solar_heat",
+           nb::overload_cast<NodeNum, SubmodelId>(&EntitiesHelper::solar_heat, nb::const_),
+           "node_num"_a, nb::kw_only(), "submodel"_a, nb::keep_alive<0, 1>(),
+           one_node_doc)
+      .def("albedo_heat",
+           nb::overload_cast<NodeNum, SubmodelId>(&EntitiesHelper::albedo_heat, nb::const_),
+           "node_num"_a, nb::kw_only(), "submodel"_a, nb::keep_alive<0, 1>(),
+           one_node_doc)
+      .def("earth_ir",
+           nb::overload_cast<NodeNum, SubmodelId>(&EntitiesHelper::earth_ir, nb::const_),
+           "node_num"_a, nb::kw_only(), "submodel"_a, nb::keep_alive<0, 1>(),
+           one_node_doc)
+      .def("internal_heat",
+           nb::overload_cast<NodeNum, SubmodelId>(&EntitiesHelper::internal_heat, nb::const_),
+           "node_num"_a, nb::kw_only(), "submodel"_a, nb::keep_alive<0, 1>(),
+           one_node_doc)
+      .def("other_heat",
+           nb::overload_cast<NodeNum, SubmodelId>(&EntitiesHelper::other_heat, nb::const_),
+           "node_num"_a, nb::kw_only(), "submodel"_a, nb::keep_alive<0, 1>(),
+           one_node_doc)
+      .def("conductive_coupling",
+           nb::overload_cast<NodeNum, NodeNum, SubmodelId, SubmodelId>(
+               &EntitiesHelper::conductive_coupling, nb::const_),
+           "node_num_1"_a, "node_num_2"_a, nb::kw_only(), "submodel_1"_a,
+           "submodel_2"_a, nb::keep_alive<0, 1>(), coupling_sm_doc)
+      .def("radiative_coupling",
+           nb::overload_cast<NodeNum, NodeNum, SubmodelId, SubmodelId>(
+               &EntitiesHelper::radiative_coupling, nb::const_),
+           "node_num_1"_a, "node_num_2"_a, nb::kw_only(), "submodel_1"_a,
+           "submodel_2"_a, nb::keep_alive<0, 1>(), coupling_sm_doc);
 }
 
 // ThermalMathematicalModel stores Python callables inside C++ std::function
@@ -215,13 +261,13 @@ inline void register_thermal_model(nb::module_ &m) {
   using pycanha::solvers::SolverRegistry;
   using pycanha::gmm::GeometryModel;
 
-  nb::class_<ThermalModel>(
+  nb::class_<ThermalModel> cls(
       m, "ThermalModel",
       "Top-level owner for the thermal model workflow.\n\n"
       "Owns the thermal model, geometry model, parameters,\n"
       "formulas, thermal data, solvers, and callbacks.",
-      nb::type_slots(thermal_model_gc_slots))
-      .def(nb::init<const std::string &>(), "model_name"_a,
+      nb::type_slots(thermal_model_gc_slots));
+  cls.def(nb::init<const std::string &>(), "model_name"_a,
            "Create a ThermalModel with default-owned subsystems.")
       .def(nb::init<std::string, std::shared_ptr<ThermalMathematicalModel>,
                     std::shared_ptr<GeometryModel>>(),
@@ -285,6 +331,46 @@ inline void register_thermal_model(nb::module_ &m) {
            "unless an item is cut. The node area is not set: see "
            "pycanha_core.conduction.assign_node_areas. A tmm that is not empty is "
            "rebuilt. Returns a TmmBuildReport. See pycanha_core.conduction.");
+  bind_flatten_and_copy(cls);
+  cls.def("copy", &ThermalModel::copy, "new_name"_a = nb::none(),
+          "with_thermal_data"_a = false,
+          "An independent copy of the model and its geometry, see "
+          "ThermalMathematicalModel.copy(). Every object and material of the "
+          "geometry is copied; items that share a material share its copy. The "
+          "copy has no solvers and no callbacks.");
+}
+
+// The bulk coupling calls of a model: add_couplings of one of its coupling
+// containers, for int64 and int32 numbers, with and without submodels. The
+// int64 overloads come first, see bind_bulk_couplings.
+template <auto Container, typename Number>
+void bind_model_couplings_of(nb::class_<pycanha::ThermalMathematicalModel> &cls,
+                             const char *name) {
+  using pycanha::ThermalMathematicalModel;
+  cls.def(
+         name,
+         [](ThermalMathematicalModel &self, const InArray<Number> &node_1,
+            const InArray<Number> &node_2, const DoubleArray &values, CouplingMerge merge) {
+           return (self.*Container)().add_couplings(span_of(node_1), span_of(node_2),
+                                                    span_of(values), merge);
+         },
+         "node_1"_a, "node_2"_a, "values"_a, "merge"_a = CouplingMerge::OVERWRITE,
+         nb::call_guard<pycanha::bindings::utils::LogDrainGuard>(), add_couplings_doc)
+      .def(
+          name,
+          [](ThermalMathematicalModel &self, const InArray<Number> &node_1,
+             const InArray<Number> &node_2, const DoubleArray &values, CouplingMerge merge,
+             const SubmodelArg &submodel_1, const SubmodelArg &submodel_2) {
+            return with_submodels(submodel_1, submodel_2, node_1.shape(0),
+                                  [&](const auto &ids_1, const auto &ids_2) {
+                                    return (self.*Container)().add_couplings(
+                                        span_of(node_1), span_of(node_2), span_of(values),
+                                        merge, ids_1, ids_2);
+                                  });
+          },
+          "node_1"_a, "node_2"_a, "values"_a, "merge"_a = CouplingMerge::OVERWRITE,
+          nb::kw_only(), "submodel_1"_a, "submodel_2"_a,
+          nb::call_guard<pycanha::bindings::utils::LogDrainGuard>(), add_couplings_sm_doc);
 }
 
 inline void register_thermal_mathematical_model(nb::module_ &m) {
@@ -302,11 +388,6 @@ inline void register_thermal_mathematical_model(nb::module_ &m) {
   using pycanha::ThermalMathematicalModel;
   using pycanha::ThermalNetwork;
   using pycanha::solvers::SolverRegistry;
-
-  using PairFlowMethod =
-      double (ThermalMathematicalModel::*)(pycanha::Index, pycanha::Index);
-  using GroupFlowMethod = double (ThermalMathematicalModel::*)(
-      const std::vector<pycanha::Index> &, const std::vector<pycanha::Index> &);
 
   register_entities_helper(m);
 
@@ -432,10 +513,22 @@ inline void register_thermal_mathematical_model(nb::module_ &m) {
           "node"_a, "Add a Node object to the model.")
       .def(
           "add_node",
+          [](ThermalMathematicalModel &self, const Node &node, SubmodelId submodel) {
+            self.add_node(node, submodel);
+          },
+          "node"_a, nb::kw_only(), "submodel"_a, "Add a Node object to a submodel.")
+      .def(
+          "add_node",
           [](ThermalMathematicalModel &self, Index node_num) {
             self.add_node(node_num);
           },
           "node_num"_a, "Add a default node by user node number.")
+      .def(
+          "add_node",
+          [](ThermalMathematicalModel &self, NodeNum node_num, SubmodelId submodel) {
+            self.add_node(node_num, submodel);
+          },
+          "node_num"_a, nb::kw_only(), "submodel"_a, "Add a default node to a submodel.")
       .def(
           "add_conductive_coupling",
           [](ThermalMathematicalModel &self, Index node_1, Index node_2,
@@ -451,6 +544,14 @@ inline void register_thermal_mathematical_model(nb::module_ &m) {
           },
           "coupling"_a, "Add a conductive coupling from a Coupling object.")
       .def(
+          "add_conductive_coupling",
+          [](ThermalMathematicalModel &self, NodeNum node_1, NodeNum node_2, double value,
+             SubmodelId submodel_1, SubmodelId submodel_2) {
+            self.add_conductive_coupling(node_1, node_2, value, submodel_1, submodel_2);
+          },
+          "node_1"_a, "node_2"_a, "value"_a, nb::kw_only(), "submodel_1"_a,
+          "submodel_2"_a, coupling_sm_doc)
+      .def(
           "add_radiative_coupling",
           [](ThermalMathematicalModel &self, Index node_1, Index node_2,
              double value) {
@@ -464,29 +565,18 @@ inline void register_thermal_mathematical_model(nb::module_ &m) {
             self.add_radiative_coupling(coupling);
           },
           "coupling"_a, "Add a radiative coupling from a Coupling object.")
-      .def("flow_conductive",
-           static_cast<PairFlowMethod>(
-               &ThermalMathematicalModel::flow_conductive),
-           "node_num_1"_a, "node_num_2"_a,
-           "Compute conductive heat flow [W] between two nodes.")
-      .def("flow_conductive",
-           static_cast<GroupFlowMethod>(
-               &ThermalMathematicalModel::flow_conductive),
-           "node_nums_1"_a, "node_nums_2"_a,
-           "Compute total conductive heat flow [W] between two node groups.")
-      .def("flow_radiative",
-           static_cast<PairFlowMethod>(
-               &ThermalMathematicalModel::flow_radiative),
-           "node_num_1"_a, "node_num_2"_a,
-           "Compute radiative heat flow [W] between two nodes.")
-      .def("flow_radiative",
-           static_cast<GroupFlowMethod>(
-               &ThermalMathematicalModel::flow_radiative),
-           "node_nums_1"_a, "node_nums_2"_a,
-           "Compute total radiative heat flow [W] between two node groups.")
+      .def(
+          "add_radiative_coupling",
+          [](ThermalMathematicalModel &self, NodeNum node_1, NodeNum node_2, double value,
+             SubmodelId submodel_1, SubmodelId submodel_2) {
+            self.add_radiative_coupling(node_1, node_2, value, submodel_1, submodel_2);
+          },
+          "node_1"_a, "node_2"_a, "value"_a, nb::kw_only(), "submodel_1"_a,
+          "submodel_2"_a, coupling_sm_doc)
       .def("find_entity", &ThermalMathematicalModel::find_entity, "text"_a,
            nb::keep_alive<0, 1>(),
-           "Resolve an entity string to an Entity, or None if invalid.")
+           "Resolve an entity string (\"T5\", \"GL(1,2)\", \"T:panel:5\", "
+           "\"GL(panel:5,12)\") to an Entity, or None if invalid.")
       .def("entity", &ThermalMathematicalModel::entity, "text"_a,
            nb::keep_alive<0, 1>(),
            "Resolve an entity string to an Entity, raising if invalid.")
@@ -532,48 +622,28 @@ inline void register_thermal_mathematical_model(nb::module_ &m) {
                   python_extern_callback_transient_after_timestep,
               "Python callable invoked after each transient timestep.");
 
-  bind_add_nodes(cls, [](ThermalMathematicalModel &self, const NodeBatch &batch) {
-    return self.add_nodes(batch);
-  });
-  // The same bulk calls as conductive_couplings.add_couplings and
-  // radiative_couplings.add_couplings; the int64 overloads come first, see
-  // bind_add_nodes.
-  cls.def(
-         "add_conductive_couplings",
-         [](ThermalMathematicalModel &self, const InArray<std::int64_t> &node_1,
-            const InArray<std::int64_t> &node_2, const DoubleArray &values, CouplingMerge merge) {
-           return self.conductive_couplings().add_couplings(span_of(node_1), span_of(node_2),
-                                                            span_of(values), merge);
-         },
-         "node_1"_a, "node_2"_a, "values"_a, "merge"_a = CouplingMerge::OVERWRITE,
-         nb::call_guard<pycanha::bindings::utils::LogDrainGuard>(), add_couplings_doc)
-      .def(
-          "add_conductive_couplings",
-          [](ThermalMathematicalModel &self, const InArray<std::int32_t> &node_1,
-             const InArray<std::int32_t> &node_2, const DoubleArray &values, CouplingMerge merge) {
-            return self.conductive_couplings().add_couplings(span_of(node_1), span_of(node_2),
-                                                             span_of(values), merge);
-          },
-          "node_1"_a, "node_2"_a, "values"_a, "merge"_a = CouplingMerge::OVERWRITE,
-          nb::call_guard<pycanha::bindings::utils::LogDrainGuard>(), add_couplings_doc)
-      .def(
-          "add_radiative_couplings",
-          [](ThermalMathematicalModel &self, const InArray<std::int64_t> &node_1,
-             const InArray<std::int64_t> &node_2, const DoubleArray &values, CouplingMerge merge) {
-            return self.radiative_couplings().add_couplings(span_of(node_1), span_of(node_2),
-                                                            span_of(values), merge);
-          },
-          "node_1"_a, "node_2"_a, "values"_a, "merge"_a = CouplingMerge::OVERWRITE,
-          nb::call_guard<pycanha::bindings::utils::LogDrainGuard>(), add_couplings_doc)
-      .def(
-          "add_radiative_couplings",
-          [](ThermalMathematicalModel &self, const InArray<std::int32_t> &node_1,
-             const InArray<std::int32_t> &node_2, const DoubleArray &values, CouplingMerge merge) {
-            return self.radiative_couplings().add_couplings(span_of(node_1), span_of(node_2),
-                                                            span_of(values), merge);
-          },
-          "node_1"_a, "node_2"_a, "values"_a, "merge"_a = CouplingMerge::OVERWRITE,
-          nb::call_guard<pycanha::bindings::utils::LogDrainGuard>(), add_couplings_doc);
+  bind_submodel_registry(cls);
+  bind_flatten_and_copy(cls);
+  cls.def("copy", &ThermalMathematicalModel::copy, "new_name"_a = nb::none(),
+          "with_thermal_data"_a = false,
+          "An independent copy of the model: changing either never changes the "
+          "other.\n\n"
+          "It is named `new_name`, or the name + \"_copy\", and has the nodes, "
+          "couplings, submodels, parameters, tables, expression formulas and "
+          "time of this model, and its thermal data only with "
+          "with_thermal_data. Callable formulas are left out, with a warning: "
+          "a function cannot be copied. Solvers and callbacks are not copied. "
+          "It is the only way to copy a model.");
+  bind_flows(cls);
+  bind_add_nodes(cls);
+  constexpr auto conductive = static_cast<ConductiveCouplings &(ThermalMathematicalModel::*)() noexcept>(
+      &ThermalMathematicalModel::conductive_couplings);
+  constexpr auto radiative = static_cast<RadiativeCouplings &(ThermalMathematicalModel::*)() noexcept>(
+      &ThermalMathematicalModel::radiative_couplings);
+  bind_model_couplings_of<conductive, NodeNum>(cls, "add_conductive_couplings");
+  bind_model_couplings_of<conductive, std::int32_t>(cls, "add_conductive_couplings");
+  bind_model_couplings_of<radiative, NodeNum>(cls, "add_radiative_couplings");
+  bind_model_couplings_of<radiative, std::int32_t>(cls, "add_radiative_couplings");
 
   register_thermal_model(m);
 }

@@ -147,6 +147,59 @@ inline void CouplingMatrices_b(nb::module_ &m) {
   bind_append_couplings(cls);
 }
 
+inline void CouplingSm_b(nb::module_ &m) {
+  using pycanha::CouplingSm;
+  nb::class_<CouplingSm>(m, "CouplingSm",
+                         "A coupling between two nodes of any submodel.")
+      .def(
+          "__init__",
+          [](CouplingSm *self, NodeNum node_1, NodeNum node_2, double value,
+             SubmodelId submodel_1, SubmodelId submodel_2) {
+            new (self) CouplingSm{.node_1 = node_1,
+                                  .node_2 = node_2,
+                                  .value = value,
+                                  .submodel_1 = submodel_1,
+                                  .submodel_2 = submodel_2};
+          },
+          "node_1"_a, "node_2"_a, "value"_a, nb::kw_only(), "submodel_1"_a,
+          "submodel_2"_a, "Create a coupling.")
+      .def_rw("node_1", &CouplingSm::node_1, "First node number.")
+      .def_rw("node_2", &CouplingSm::node_2, "Second node number.")
+      .def_rw("value", &CouplingSm::value,
+              "Conductance value [W/K] or radiative exchange factor [m^2].")
+      .def_rw("submodel_1", &CouplingSm::submodel_1, "Submodel of the first node.")
+      .def_rw("submodel_2", &CouplingSm::submodel_2, "Submodel of the second node.");
+}
+
+constexpr const char *coupling_sm_doc =
+    "The same for nodes of submodels, given by their ids (0 for ROOT). Both "
+    "must be given.";
+
+// The calls of the three coupling containers on one coupling between nodes of
+// submodels. The ROOT overloads are bound before them.
+template <typename Class> void bind_submodel_couplings(nb::class_<Class> &cls) {
+  using Value = double (Class::*)(NodeNum, NodeNum, SubmodelId, SubmodelId);
+  using Write = void (Class::*)(NodeNum, NodeNum, double, SubmodelId, SubmodelId);
+  cls.def("add_coupling", static_cast<Write>(&Class::add_coupling), "node_num_1"_a,
+          "node_num_2"_a, "value"_a, nb::kw_only(), "submodel_1"_a, "submodel_2"_a,
+          coupling_sm_doc)
+      .def("get_coupling_value", static_cast<Value>(&Class::get_coupling_value),
+           "node_num_1"_a, "node_num_2"_a, nb::kw_only(), "submodel_1"_a,
+           "submodel_2"_a, coupling_sm_doc)
+      .def("set_coupling_value", static_cast<Write>(&Class::set_coupling_value),
+           "node_num_1"_a, "node_num_2"_a, "value"_a, nb::kw_only(), "submodel_1"_a,
+           "submodel_2"_a, coupling_sm_doc)
+      .def(
+          "get_coupling_value_pointer",
+          [](Class &self, NodeNum node_num_1, NodeNum node_num_2, SubmodelId submodel_1,
+             SubmodelId submodel_2) {
+            return reinterpret_cast<std::uintptr_t>(self.get_coupling_value_ref(
+                node_num_1, node_num_2, submodel_1, submodel_2));
+          },
+          "node_num_1"_a, "node_num_2"_a, nb::kw_only(), "submodel_1"_a, "submodel_2"_a,
+          coupling_sm_doc);
+}
+
 inline void Couplings_b(nb::module_ &m) {
   nb::class_<Couplings> cls(m, "Couplings",
                        "Generic coupling manager using user node numbers.\n\n"
@@ -243,7 +296,34 @@ inline void Couplings_b(nb::module_ &m) {
            "Check whether a coupling exists between two nodes.")
       .def("get_coupling_from_coupling_idx",
            &Couplings::get_coupling_from_coupling_idx, "idx"_a,
-           "Get a Coupling object from a flat coupling index.");
+           "The coupling at a position of the storage. Raises RuntimeError "
+           "when one of its nodes belongs to a submodel: use "
+           "get_coupling_sm_from_coupling_idx().")
+      .def("get_coupling_sm_from_coupling_idx",
+           &Couplings::get_coupling_sm_from_coupling_idx, "idx"_a,
+           "The coupling at a position of the storage with the submodels of its "
+           "nodes, or None for a bad position.");
+  bind_submodel_couplings(cls);
+  using Write = void (Couplings::*)(NodeNum, NodeNum, double, SubmodelId, SubmodelId);
+  const auto def_write = [&cls](const char *name, Write write) {
+    cls.def(name, write, "node_num_1"_a, "node_num_2"_a, "value"_a, nb::kw_only(),
+            "submodel_1"_a, "submodel_2"_a, coupling_sm_doc);
+  };
+  def_write("add_ovw_coupling", &Couplings::add_ovw_coupling);
+  def_write("add_ovw_coupling_verbose", &Couplings::add_ovw_coupling_verbose);
+  def_write("add_sum_coupling", &Couplings::add_sum_coupling);
+  def_write("add_sum_coupling_verbose", &Couplings::add_sum_coupling_verbose);
+  def_write("add_new_coupling", &Couplings::add_new_coupling);
+  cls.def("get_coupling_value_address",
+          nb::overload_cast<NodeNum, NodeNum, SubmodelId, SubmodelId>(
+              &Couplings::get_coupling_value_address),
+          "node_num_1"_a, "node_num_2"_a, nb::kw_only(), "submodel_1"_a,
+          "submodel_2"_a, coupling_sm_doc)
+      .def("coupling_exists",
+           nb::overload_cast<NodeNum, NodeNum, SubmodelId, SubmodelId>(
+               &Couplings::coupling_exists),
+           "node_num_1"_a, "node_num_2"_a, nb::kw_only(), "submodel_1"_a,
+           "submodel_2"_a, coupling_sm_doc);
   bind_bulk_couplings(cls);
 }
 
@@ -276,6 +356,16 @@ inline void ConductiveCouplings_b(nb::module_ &m) {
       nb::rv_policy::reference_internal,
       "The underlying CouplingMatrices (the conductive couplings by internal "
       "node index), as a reference into this container.");
+  cls.def(
+      "get_coupling_value_pointer",
+      [](ConductiveCouplings &self, Index node_num_1, Index node_num_2) {
+        return reinterpret_cast<std::uintptr_t>(
+            self.get_coupling_value_ref(node_num_1, node_num_2));
+      },
+      "node_num_1"_a, "node_num_2"_a,
+      "Memory address of the coupling value, 0 when the coupling is not stored. "
+      "Any call that inserts a coupling or compresses the storage may move it.");
+  bind_submodel_couplings(cls);
   bind_bulk_couplings(cls);
 }
 
@@ -308,11 +398,22 @@ inline void RadiativeCouplings_b(nb::module_ &m) {
       nb::rv_policy::reference_internal,
       "The underlying CouplingMatrices (the radiative couplings by internal "
       "node index), as a reference into this container.");
+  cls.def(
+      "get_coupling_value_pointer",
+      [](RadiativeCouplings &self, Index node_num_1, Index node_num_2) {
+        return reinterpret_cast<std::uintptr_t>(
+            self.get_coupling_value_ref(node_num_1, node_num_2));
+      },
+      "node_num_1"_a, "node_num_2"_a,
+      "Memory address of the coupling value, 0 when the coupling is not stored. "
+      "Any call that inserts a coupling or compresses the storage may move it.");
+  bind_submodel_couplings(cls);
   bind_bulk_couplings(cls);
 }
 
 inline void register_couplings(nb::module_ &m) {
   Coupling_b(m);
+  CouplingSm_b(m);
   CouplingMatrices_b(m);
   Couplings_b(m);
   ConductiveCouplings_b(m);

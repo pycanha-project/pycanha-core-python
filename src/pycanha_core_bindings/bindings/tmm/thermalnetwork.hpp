@@ -40,12 +40,49 @@ inline void StructureVersions_b(nb::module_ &m) {
   utils::def_value_eq<StructureVersions>(cls);
 }
 
-inline void ThermalNetwork_b(nb::module_ &m) {
-  using PairFlowMethod =
-      double (ThermalNetwork::*)(pycanha::Index, pycanha::Index);
-  using GroupFlowMethod = double (ThermalNetwork::*)(
-      const std::vector<pycanha::Index> &, const std::vector<pycanha::Index> &);
+// The heat flows of the network and of the model.
+template <typename Class> void bind_flows(nb::class_<Class> &cls) {
+  using Numbers = std::vector<pycanha::Index>;
+  using PairFlow = double (Class::*)(pycanha::Index, pycanha::Index);
+  using GroupFlow = double (Class::*)(const Numbers &, const Numbers &);
+  using PairFlowSm = double (Class::*)(NodeNum, NodeNum, SubmodelId, SubmodelId);
+  using GroupFlowSm = double (Class::*)(const std::vector<NodeNum> &,
+                                        const std::vector<NodeNum> &, SubmodelId,
+                                        SubmodelId);
+  const char *pair_sm_doc =
+      "The same for nodes of submodels, given by their ids (0 for ROOT).";
+  const char *group_sm_doc =
+      "The same from the nodes node_nums_2 of submodel_2 into the nodes "
+      "node_nums_1 of submodel_1.";
+  cls.def("flow_conductive", static_cast<PairFlow>(&Class::flow_conductive),
+          "node_num_1"_a, "node_num_2"_a,
+          "Conductive heat flow [W] from the second node into the first.")
+      .def("flow_conductive", static_cast<GroupFlow>(&Class::flow_conductive),
+           "node_nums_1"_a, "node_nums_2"_a,
+           "Total conductive heat flow [W] from the second group of nodes into "
+           "the first.")
+      .def("flow_conductive", static_cast<PairFlowSm>(&Class::flow_conductive),
+           "node_num_1"_a, "node_num_2"_a, nb::kw_only(), "submodel_1"_a,
+           "submodel_2"_a, pair_sm_doc)
+      .def("flow_conductive", static_cast<GroupFlowSm>(&Class::flow_conductive),
+           "node_nums_1"_a, "node_nums_2"_a, nb::kw_only(), "submodel_1"_a,
+           "submodel_2"_a, group_sm_doc)
+      .def("flow_radiative", static_cast<PairFlow>(&Class::flow_radiative),
+           "node_num_1"_a, "node_num_2"_a,
+           "Radiative heat flow [W] from the second node into the first.")
+      .def("flow_radiative", static_cast<GroupFlow>(&Class::flow_radiative),
+           "node_nums_1"_a, "node_nums_2"_a,
+           "Total radiative heat flow [W] from the second group of nodes into the "
+           "first.")
+      .def("flow_radiative", static_cast<PairFlowSm>(&Class::flow_radiative),
+           "node_num_1"_a, "node_num_2"_a, nb::kw_only(), "submodel_1"_a,
+           "submodel_2"_a, pair_sm_doc)
+      .def("flow_radiative", static_cast<GroupFlowSm>(&Class::flow_radiative),
+           "node_nums_1"_a, "node_nums_2"_a, nb::kw_only(), "submodel_1"_a,
+           "submodel_2"_a, group_sm_doc);
+}
 
+inline void ThermalNetwork_b(nb::module_ &m) {
   nb::class_<ThermalNetwork> cls(m, "ThermalNetwork",
                              "Thermal network combining nodes, conductive\n"
                              "couplings, and radiative couplings.");
@@ -57,9 +94,14 @@ inline void ThermalNetwork_b(nb::module_ &m) {
           "Create a thermal network from existing components.")
       .def("add_node", nb::overload_cast<Node &>(&ThermalNetwork::add_node), "node"_a,
            "Add a node to the network.")
+      .def("add_node", nb::overload_cast<Node &, SubmodelId>(&ThermalNetwork::add_node),
+           "node"_a, nb::kw_only(), "submodel"_a, "Add a node to a submodel.")
       .def("remove_node",
            nb::overload_cast<pycanha::Index>(&ThermalNetwork::remove_node), "node_num"_a,
            "Remove a node from the network by user node number.")
+      .def("remove_node",
+           nb::overload_cast<NodeNum, SubmodelId>(&ThermalNetwork::remove_node),
+           "node_num"_a, nb::kw_only(), "submodel"_a, "Remove a node of a submodel.")
       .def("synchronize_structure", &ThermalNetwork::synchronize_structure,
            "Size both coupling containers to the current nodes. Nodes appended "
            "at the end of their block grow them lazily, and the solvers do this "
@@ -86,30 +128,13 @@ inline void ThermalNetwork_b(nb::module_ &m) {
       .def("structure_versions", &ThermalNetwork::structure_versions,
            "Snapshot of the structure versions of the nodes and both coupling "
            "containers.")
-      .def("flow_conductive",
-           static_cast<PairFlowMethod>(&ThermalNetwork::flow_conductive),
-           "node_num_1"_a, "node_num_2"_a,
-           "Compute conductive heat flow [W] between two nodes.")
-      .def("flow_conductive",
-           static_cast<GroupFlowMethod>(&ThermalNetwork::flow_conductive),
-           "node_nums_1"_a, "node_nums_2"_a,
-           "Compute total conductive heat flow [W] between two groups of nodes.")
-      .def("flow_radiative",
-           static_cast<PairFlowMethod>(&ThermalNetwork::flow_radiative),
-           "node_num_1"_a, "node_num_2"_a,
-           "Compute radiative heat flow [W] between two nodes.")
-      .def("flow_radiative",
-           static_cast<GroupFlowMethod>(&ThermalNetwork::flow_radiative),
-           "node_nums_1"_a, "node_nums_2"_a,
-           "Compute total radiative heat flow [W] between two groups of nodes.")
       .def_prop_ro(
           "nodes_ptr",
           static_cast<std::shared_ptr<Nodes> (ThermalNetwork::*)() noexcept>(
               &ThermalNetwork::nodes_ptr),
           "Shared pointer to the Nodes container.");
-  bind_add_nodes(cls, [](ThermalNetwork &self, const NodeBatch &batch) {
-    return self.add_nodes(batch);
-  });
+  bind_flows(cls);
+  bind_add_nodes(cls);
 }
 
 inline void register_thermalnetwork(nb::module_ &m) {

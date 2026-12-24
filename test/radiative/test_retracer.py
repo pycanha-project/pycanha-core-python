@@ -330,3 +330,54 @@ class TestChecks:
         assert copy.emissivity_ir_tables == table.emissivity_ir_tables
         assert paint().emissivity_ir_table == "eps_paint"
         assert gmm.OpticalMaterial().emissivity_ir_table == ""
+
+
+def test_a_node_of_a_submodel_keeps_its_couplings(device):
+    """The geometry belongs to ROOT; a submodel node with the same number does not."""
+    model = make_tmm([300.0])
+    panel = model.add_submodel("panel")
+    model.add_node(1, submodel=panel)
+    model.add_radiative_coupling(1, SPACE, 0.25, submodel_1=panel, submodel_2=0)
+    retracer = rad.RadiativeRetracer(device, lone_plate(), model, SPACE, options())
+    retracer.initialize()
+    assert coupling(model) == pytest.approx(emissivity(300.0), rel=1e-6)
+    couplings = model.radiative_couplings
+    assert couplings.get_coupling_value(1, SPACE, submodel_1=panel, submodel_2=0) == 0.25
+    assert couplings.get_coupling_value(1, 1, submodel_1=0, submodel_2=panel) == 0.0
+
+
+def test_view_factors_written_into_a_model_with_a_submodel(device):
+    # Two parallel unit plates 1 m apart, side 1 of each facing the other.
+    geometry = gmm.GeometryModel("pair")
+    black = gmm.OpticalMaterial("black", 1.0, 1.0)
+    lower = gmm.Rectangle(np.zeros(3), np.array([1.0, 0.0, 0.0]), np.array([0.0, 1.0, 0.0]))
+    upper = gmm.Rectangle(
+        np.array([0.0, 0.0, 1.0]), np.array([0.0, 1.0, 1.0]), np.array([1.0, 0.0, 1.0])
+    )
+    geometry.add(gmm.GeometryItem("lower", lower, one_sided(black, 1)))
+    geometry.add(gmm.GeometryItem("upper", upper, one_sided(black, 2)))
+    geometry.create_mesh()
+    scene = rad.RadiativeScene(device, geometry.mesh_parts(), geometry.material_table())
+    accumulator = rad.VfAccumulator(scene)
+    scene.accumulate_vf(accumulator, rad.TraceSettings(rays_per_face=200_000, seed=3))
+    numbers = geometry.mesh.node_numbers
+    nodes = rad.aggregate_nodes(numbers)
+    matrix = rad.aggregate_matrix(accumulator.result().vf, numbers).matrix.tocoo()
+
+    # The plates are nodes of "panel" here: the caller gives the submodel.
+    model = pcc.tmm.ThermalMathematicalModel("pair")
+    panel = model.add_submodel("panel")
+    model.add_nodes(np.array([1, 2]), submodel=panel)
+    model.add_nodes(np.array([1, 2]))
+    report = model.add_radiative_couplings(
+        nodes[matrix.row], nodes[matrix.col], matrix.data, submodel_1=panel, submodel_2=panel
+    )
+    assert report.accepted == 1
+    # Closed form for unit squares one side apart.
+    a = np.sqrt(2.0)
+    expected = (2.0 / np.pi) * (
+        np.log(np.sqrt(4.0 / 3.0)) + 2.0 * a * np.arctan(1.0 / a) - 2.0 * np.arctan(1.0)
+    )
+    stored = model.radiative_couplings.get_coupling_value(1, 2, submodel_1=panel, submodel_2=panel)
+    assert stored == pytest.approx(expected, rel=0.02)
+    assert model.radiative_couplings.get_coupling_value(1, 2) == 0.0

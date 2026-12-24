@@ -22,6 +22,7 @@
 
 #include "bindings/parameters/callables.hpp"
 #include "bindings/tmm/bulk.hpp"
+#include "bindings/tmm/submodels.hpp"
 #include "bindings/utils/value_eq.hpp"
 #include "pycanha-core/parameters/entity.hpp"
 #include "pycanha-core/parameters/formula.hpp"
@@ -304,6 +305,7 @@ inline void register_entities(nb::module_ &m) {
   using pycanha::Entity;
   using pycanha::EntityType;
   using pycanha::NodeNum;
+  using pycanha::SubmodelId;
   using pycanha::ThermalNetwork;
 
   nb::enum_<EntityType>(m, "EntityType",
@@ -319,13 +321,20 @@ inline void register_entities(nb::module_ &m) {
       .value("GR", EntityType::gr, "Radiative coupling")
       .export_values();
 
+  const char *one_node_doc = "The same for a node of a submodel, given by its id.";
+  const char *two_node_doc =
+      "The same for nodes of submodels, given by their ids (0 for ROOT).";
+
   nb::class_<Entity> entity(
       m, "Entity",
       "Reference to a value in the thermal network.\n\n"
       "An Entity points to a specific node attribute (T, C, QI, etc.)\n"
       "or coupling value (GL, GR) in a ThermalNetwork. Use the static\n"
       "factory methods (Entity.make, Entity.t, Entity.gl, etc.) or\n"
-      "Entity.from_string to create instances.");
+      "Entity.from_string to create instances.\n\n"
+      "As text, a node of a submodel is written \"name:number\": T:panel:5,\n"
+      "GL(panel:5,12). The entity keeps addressing the same node when its\n"
+      "submodel is renamed.");
   utils::def_value_eq<Entity>(entity);
   entity
       // Equal entities hash equal, so they work as dictionary keys.
@@ -344,8 +353,10 @@ inline void register_entities(nb::module_ &m) {
             return Entity::from_string(network, text);
           },
           "network"_a, "text"_a, nb::keep_alive<0, 1>(),
-          "Parse an entity from string (e.g. 'T1', 'GL(1,2)').\n\n"
-          "Returns None if the string cannot be parsed.")
+          "Parse an entity from string (e.g. 'T1', 'GL(1,2)', 'T:panel:5', "
+          "'GL(panel:5,12)'), in any case and spacing.\n\n"
+          "Returns None if the string cannot be parsed or names an unknown "
+          "submodel.")
       .def_static("from_internal_symbol", &Entity::from_internal_symbol,
                   "network"_a, "symbol"_a, nb::keep_alive<0, 1>(),
                   "Parse an entity from internal symbol format.")
@@ -394,6 +405,58 @@ inline void register_entities(nb::module_ &m) {
                   nb::overload_cast<ThermalNetwork &, NodeNum, NodeNum>(&Entity::gr),
                   "network"_a, "node_1"_a, "node_2"_a,
                   nb::keep_alive<0, 1>(), "Create a radiative coupling entity.")
+      // Nodes of submodels
+      .def_static("make",
+                  nb::overload_cast<ThermalNetwork &, EntityType, NodeNum, NodeNum,
+                                    SubmodelId, SubmodelId>(&Entity::make),
+                  "network"_a, "type"_a, "node_1"_a = Entity::invalid_node,
+                  "node_2"_a = Entity::invalid_node, nb::kw_only(), "submodel_1"_a,
+                  "submodel_2"_a, nb::keep_alive<0, 1>(),
+                  "The same for nodes of submodels, given by their ids (0 for "
+                  "ROOT). node_2 and submodel_2 do not matter for a one-node "
+                  "type.")
+      .def_static("from_keys", &Entity::from_keys, "network"_a, "type"_a,
+                  "key_1"_a = Entity::invalid_node, "key_2"_a = Entity::invalid_node,
+                  nb::keep_alive<0, 1>(),
+                  "Create an entity from node keys (see tmm.node_key_make).")
+      .def_static("t",
+                  nb::overload_cast<ThermalNetwork &, NodeNum, SubmodelId>(&Entity::t),
+                  "network"_a, "node"_a, nb::kw_only(), "submodel"_a,
+                  nb::keep_alive<0, 1>(), one_node_doc)
+      .def_static("c",
+                  nb::overload_cast<ThermalNetwork &, NodeNum, SubmodelId>(&Entity::c),
+                  "network"_a, "node"_a, nb::kw_only(), "submodel"_a,
+                  nb::keep_alive<0, 1>(), one_node_doc)
+      .def_static("qs",
+                  nb::overload_cast<ThermalNetwork &, NodeNum, SubmodelId>(&Entity::qs),
+                  "network"_a, "node"_a, nb::kw_only(), "submodel"_a,
+                  nb::keep_alive<0, 1>(), one_node_doc)
+      .def_static("qa",
+                  nb::overload_cast<ThermalNetwork &, NodeNum, SubmodelId>(&Entity::qa),
+                  "network"_a, "node"_a, nb::kw_only(), "submodel"_a,
+                  nb::keep_alive<0, 1>(), one_node_doc)
+      .def_static("qe",
+                  nb::overload_cast<ThermalNetwork &, NodeNum, SubmodelId>(&Entity::qe),
+                  "network"_a, "node"_a, nb::kw_only(), "submodel"_a,
+                  nb::keep_alive<0, 1>(), one_node_doc)
+      .def_static("qi",
+                  nb::overload_cast<ThermalNetwork &, NodeNum, SubmodelId>(&Entity::qi),
+                  "network"_a, "node"_a, nb::kw_only(), "submodel"_a,
+                  nb::keep_alive<0, 1>(), one_node_doc)
+      .def_static("qr",
+                  nb::overload_cast<ThermalNetwork &, NodeNum, SubmodelId>(&Entity::qr),
+                  "network"_a, "node"_a, nb::kw_only(), "submodel"_a,
+                  nb::keep_alive<0, 1>(), one_node_doc)
+      .def_static("gl",
+                  nb::overload_cast<ThermalNetwork &, NodeNum, NodeNum, SubmodelId,
+                                    SubmodelId>(&Entity::gl),
+                  "network"_a, "node_1"_a, "node_2"_a, nb::kw_only(), "submodel_1"_a,
+                  "submodel_2"_a, nb::keep_alive<0, 1>(), two_node_doc)
+      .def_static("gr",
+                  nb::overload_cast<ThermalNetwork &, NodeNum, NodeNum, SubmodelId,
+                                    SubmodelId>(&Entity::gr),
+                  "network"_a, "node_1"_a, "node_2"_a, nb::kw_only(), "submodel_1"_a,
+                  "submodel_2"_a, nb::keep_alive<0, 1>(), two_node_doc)
       // Long-name convenience factories
       .def_static("temperature", &Entity::temperature, "network"_a, "node"_a,
                   nb::keep_alive<0, 1>(), "Alias for Entity.t().")
@@ -422,6 +485,14 @@ inline void register_entities(nb::module_ &m) {
       .def_prop_ro("node_1", &Entity::node_1, "First node number.")
       .def_prop_ro("node_2", &Entity::node_2,
                    "Second node number (-1 for single-node entities).")
+      .def_prop_ro("submodel_1", &Entity::submodel_1, "Submodel of the first node.")
+      .def_prop_ro("submodel_2", &Entity::submodel_2, "Submodel of the second node.")
+      .def_prop_ro("key_1", &Entity::key_1,
+                   "Node key of the first node (see tmm.node_key_make): its number "
+                   "in ROOT.")
+      .def_prop_ro("key_2", &Entity::key_2, "Node key of the second node.")
+      .def_prop_ro("network", &Entity::network, nb::rv_policy::reference_internal,
+                   "The network of the nodes.")
       .def_prop_ro("node_count", &Entity::node_count,
                    "Number of nodes this entity type references (0, 1, or 2).")
       .def_prop_ro("writable", &Entity::writable,
@@ -433,7 +504,8 @@ inline void register_entities(nb::module_ &m) {
       .def("set_value", &Entity::set_value, "value"_a,
            "Set the value. Returns True on success, False on failure.")
       .def("string_representation", &Entity::string_representation,
-           "Human-readable string, e.g. 'T1', 'GL(1,2)'.")
+           "Human-readable string, e.g. 'T1', 'GL(1,2)'; a node of a submodel "
+           "with its current name, 'T:panel:5'.")
       .def("internal_symbol_name", &Entity::internal_symbol_name,
            "Internal symbol name for formula preprocessing.")
       .def("is_same_as", &Entity::is_same_as, "other"_a,
@@ -531,6 +603,7 @@ inline void register_formulas(nb::module_ &m) {
   using pycanha::GenerationReport;
   using pycanha::NodeSlot;
   using pycanha::NumberSlot;
+  using pycanha::SubmodelColumn;
   using pycanha::Origin;
   using pycanha::Parameters;
   using pycanha::ThermalNetwork;
@@ -710,17 +783,47 @@ inline void register_formulas(nb::module_ &m) {
       .def(
           "__init__",
           [](nb::pointer_and_handle<NodeSlot> self, std::string name,
-             const tmm::InArray<NodeNum> &values) {
+             const tmm::InArray<NodeNum> &values, const tmm::SubmodelArg &submodels) {
+            // The slot refers to the array and to the ids: both live as long as
+            // the Python object.
+            auto ids = std::make_unique<tmm::SubmodelIds>(submodels);
+            SubmodelColumn column{.scalar = ids->scalar(), .array = {}};
+            if (!ids->is_scalar()) {
+              column.array = ids->array(0);
+              if (column.array.size() != values.shape(0)) {
+                throw std::invalid_argument("NodeSlot '" + name + "': " +
+                                            std::to_string(column.array.size()) +
+                                            " submodels for " +
+                                            std::to_string(values.shape(0)) + " values");
+              }
+            }
             new (self.p) NodeSlot{.name = std::move(name),
-                                  .values = tmm::span_of(values)};
+                                  .values = tmm::span_of(values),
+                                  .submodels = column};
             keep_array(self.h, values);
+            nb::keep_alive_cb(self.h, ids.release(), [](void *kept) noexcept {
+              delete static_cast<tmm::SubmodelIds *>(kept);
+            });
           },
-          "name"_a, "values"_a, "The values of the slot `name`.")
+          "name"_a, "values"_a, nb::kw_only(), "submodels"_a = 0,
+          "The values of the slot `name`. `submodels` is the submodel id of "
+          "every node (0, ROOT, by default), or an array with one per node.")
       .def_ro("name", &NodeSlot::name, "The slot's name in the template.")
       .def_prop_ro(
           "values",
           [](NodeSlot &self) { return tmm::view_of(self.values, nb::find(self)); },
-          "The node numbers, as a read-only view.");
+          "The node numbers, as a read-only view.")
+      .def_prop_ro(
+          "submodels",
+          [](const NodeSlot &self) -> nb::object {
+            if (self.submodels.array.empty()) {
+              return nb::cast(self.submodels.scalar);
+            }
+            return nb::cast(tmm::ids_to_numpy(self.submodels.array));
+          },
+          nb::sig("def submodels(self, /) -> int | "
+                  "numpy.typing.NDArray[numpy.uint16]"),
+          "The submodel id of every node, or an array with one per node.");
 
   nb::class_<NumberSlot>(
       m, "NumberSlot",
