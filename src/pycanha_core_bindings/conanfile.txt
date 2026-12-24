@@ -1,11 +1,5 @@
 [requires]
-pycanha-core/0.24
-# The volk recipe revision pycanha-core 0.24 was tested with. The later
-# revision exports window-system defines (X11/Wayland on Linux, which then needs
-# the system X11 packages; Win32 on Windows, which pulls <windows.h> and its
-# min/max macros into the core). The radiative engine only computes and needs
-# none of them.
-volk/1.4.357.0#4469847ca407a836f5927bbecacad8bf
+pycanha-core/0.25
 
 [generators]
 CMakeDeps

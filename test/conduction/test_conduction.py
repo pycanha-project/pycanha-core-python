@@ -84,12 +84,29 @@ class TestBuild:
         assert report.nodes_created == 2
         assert report.conductors_created == 0
 
-    def test_a_second_build_is_rejected(self):
+    def test_a_second_build_gives_the_same_model(self):
         model = _split_plate_model()
         model.build_tmm_from_gmm()
-        # No merge semantics: the tmm must be empty.
-        with pytest.raises((ValueError, RuntimeError)):
+        numbers = model.tmm.nodes.node_numbers()
+        arrays = model.tmm.conductive_couplings.to_arrays()
+        model.build_tmm_from_gmm()
+        np.testing.assert_array_equal(model.tmm.nodes.node_numbers(), numbers)
+        for again, before in zip(model.tmm.conductive_couplings.to_arrays(), arrays, strict=True):
+            np.testing.assert_array_equal(again, before)
+
+    def test_a_build_over_a_node_of_the_user_is_refused(self):
+        reference = _split_plate_model()
+        reference.build_tmm_from_gmm()
+        number = int(reference.tmm.nodes.node_numbers()[0])
+
+        model = _split_plate_model()
+        model.tmm.add_node(number)
+        model.tmm.nodes.set_T(number, 5.0)
+        with pytest.raises(ValueError, match=str(number)):
             model.build_tmm_from_gmm()
+        # Nothing was written.
+        assert list(model.tmm.nodes.node_numbers()) == [number]
+        assert model.tmm.nodes.get_T(number) == 5.0
 
 
 class TestDiagnostics:

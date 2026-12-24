@@ -75,12 +75,6 @@ class TestNode:
         setattr(node, attr, 42.5)
         assert getattr(node, attr) == pytest.approx(42.5)
 
-    def test_literal_C_roundtrip(self):
-        # TODO: literal_C accepts only str, not float
-        node = Node(1)
-        node.literal_C = "99.0"
-        assert node.literal_C == "99.0"
-
     def test_parent_pointer_unassociated(self):
         node = Node(1)
         assert node.parent_pointer() is None

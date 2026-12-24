@@ -1,7 +1,6 @@
 #pragma once
 
 #include <cstdint>
-#include <deque>
 #include <map>
 #include <optional>
 #include <set>
@@ -19,6 +18,7 @@
 #include <nanobind/stl/variant.h>
 #include <nanobind/stl/vector.h>
 
+#include "bindings/utils/stored_doc.hpp"
 #include "bindings/utils/value_eq.hpp"
 #include "pycanha-core/solvers/settings.hpp"
 #include "pycanha-core/thermaldata/data_model.hpp"
@@ -29,13 +29,7 @@ using namespace nanobind::literals; // NOLINT(build/namespaces)
 
 namespace pycanha::bindings::solvers {
 
-// nanobind keeps the docstring pointers it is given, so a docstring assembled
-// at registration needs storage that outlives the module. A deque never moves
-// its elements, so the pointers stay valid as more are added.
-inline const char *stored_doc(std::string text) {
-  static std::deque<std::string> docs;
-  return docs.emplace_back(std::move(text)).c_str();
-}
+using utils::stored_doc;
 
 // The documentation of a setting, from the core's field table.
 inline const char *setting_doc(std::string_view name) {
@@ -168,6 +162,42 @@ inline void register_setting_enums(nb::module_ &m) {
       .value("AMD", AccelerateOrdering::AMD, "Approximate minimum degree.");
   add_enum_str(accelerate_ordering);
 
+  nb::enum_<CapacityScheme> capacity_scheme(
+      m, "CapacityScheme",
+      "How a transient integrates a capacity that changes over a time step (a "
+      "formula or a callback that sets it). Both give the same steps when the "
+      "capacities are constant.");
+  capacity_scheme
+      .value("AVERAGE_RATE", CapacityScheme::AVERAGE_RATE,
+             "The temperature change is the time step times the average of the "
+             "rates dT/dt at the two ends of the step, each with its own "
+             "capacity. Second order; when C changes over a step the energy "
+             "balance has an error that also shrinks as dt^2.")
+      .value("AVERAGE_CAPACITY", CapacityScheme::AVERAGE_CAPACITY,
+             "The average of the capacities at the two ends of the step times "
+             "the temperature change equals the time step times the average "
+             "heat flow. Second order; it conserves energy exactly when C is "
+             "linear in T over the step.");
+  add_enum_str(capacity_scheme);
+
+  nb::enum_<RelaxationMode> relaxation_mode(
+      m, "RelaxationMode",
+      "How an iteration moves the temperatures towards the solution of its "
+      "linear solve: T <- T + w (T_solve - T), with the relaxation factor w in "
+      "(0, 1]. The converged temperatures do not depend on w.\n\n"
+      "A coupling or load that depends on the temperatures (a formula, a "
+      "callback, a retracer) is evaluated at the temperatures of the previous "
+      "iteration. When it changes steeply the iteration can oscillate and never "
+      "converge with w = 1; a smaller w damps it.");
+  relaxation_mode
+      .value("FIXED", RelaxationMode::FIXED,
+             "w = relaxation in every iteration.")
+      .value("ADAPTIVE", RelaxationMode::ADAPTIVE,
+             "w starts at relaxation in each loop and is then estimated from "
+             "the last two changes (Aitken's dynamic relaxation), within "
+             "[0.01, 1]. It stays at 1 on a loop that converges by itself.");
+  add_enum_str(relaxation_mode);
+
   nb::enum_<Mutability> mutability(
       m, "Mutability", "Whether a setting may change while the solver is initialised.");
   mutability
@@ -177,10 +207,11 @@ inline void register_setting_enums(nb::module_ &m) {
              "Read by initialize(): it is frozen while the solver is initialised.");
   add_enum_str(mutability);
 
-  nb::enum_<Origin> origin(m, "Origin", "Where an effective setting value comes from.");
-  origin.value("DEFAULT", Origin::DEFAULT, "The solver's default.")
-      .value("USER", Origin::USER, "Set in the Settings.")
-      .value("AUTO_CONFIGURE", Origin::AUTO_CONFIGURE,
+  // Qualified: pycanha::Origin, who made a value, is another enum.
+  nb::enum_<pycanha::solvers::Origin> origin(m, "Origin", "Where an effective setting value comes from.");
+  origin.value("DEFAULT", pycanha::solvers::Origin::DEFAULT, "The solver's default.")
+      .value("USER", pycanha::solvers::Origin::USER, "Set in the Settings.")
+      .value("AUTO_CONFIGURE", pycanha::solvers::Origin::AUTO_CONFIGURE,
              "Set by Solver.auto_configure() and unchanged since.");
   add_enum_str(origin);
 }
@@ -276,6 +307,8 @@ inline void register_settings_class(nb::module_ &m) {
           "__init__",
           [](Settings *self, std::optional<SolverType> solver_type,
              std::optional<double> tolerance, std::optional<int> max_iterations,
+             std::optional<double> relaxation,
+             std::optional<RelaxationMode> relaxation_mode,
              std::optional<Storage> storage, std::optional<Backend> backend,
              std::optional<Factorization> factorization,
              std::optional<bool> reuse_factors, std::optional<double> reuse_tolerance,
@@ -285,6 +318,7 @@ inline void register_settings_class(nb::module_ &m) {
              std::optional<std::set<DataModelAttribute>> output_attributes,
              std::optional<std::string> output_name,
              std::optional<double> capacity_delta,
+             std::optional<CapacityScheme> capacity_scheme,
              std::optional<PardisoSettings> pardiso,
              std::optional<EigenSettings> eigen,
              std::optional<AccelerateSettings> accelerate) {
@@ -292,6 +326,8 @@ inline void register_settings_class(nb::module_ &m) {
             settings->solver_type = solver_type;
             settings->tolerance = tolerance;
             settings->max_iterations = max_iterations;
+            settings->relaxation = relaxation;
+            settings->relaxation_mode = relaxation_mode;
             settings->storage = storage;
             settings->backend = backend;
             settings->factorization = factorization;
@@ -306,6 +342,7 @@ inline void register_settings_class(nb::module_ &m) {
             settings->output_attributes = std::move(output_attributes);
             settings->output_name = std::move(output_name);
             settings->capacity_delta = capacity_delta;
+            settings->capacity_scheme = capacity_scheme;
             if (pardiso.has_value()) {
               settings->pardiso = std::move(*pardiso);
             }
@@ -317,14 +354,16 @@ inline void register_settings_class(nb::module_ &m) {
             }
           },
           nb::kw_only(), "solver_type"_a = nb::none(), "tolerance"_a = nb::none(),
-          "max_iterations"_a = nb::none(), "storage"_a = nb::none(),
+          "max_iterations"_a = nb::none(), "relaxation"_a = nb::none(),
+          "relaxation_mode"_a = nb::none(), "storage"_a = nb::none(),
           "backend"_a = nb::none(), "factorization"_a = nb::none(),
           "reuse_factors"_a = nb::none(), "reuse_tolerance"_a = nb::none(),
           "fixed_couplings"_a = nb::none(), "threads"_a = nb::none(),
           "start_time"_a = nb::none(), "end_time"_a = nb::none(),
           "time_step"_a = nb::none(), "output_interval"_a = nb::none(),
           "output_attributes"_a = nb::none(), "output_name"_a = nb::none(),
-          "capacity_delta"_a = nb::none(), "pardiso"_a = nb::none(),
+          "capacity_delta"_a = nb::none(), "capacity_scheme"_a = nb::none(),
+          "pardiso"_a = nb::none(),
           "eigen"_a = nb::none(), "accelerate"_a = nb::none(),
           "Create settings; every field left out is unset.")
       .def(nb::init<const Settings &>(), "other"_a, "Copy.")
@@ -333,6 +372,8 @@ inline void register_settings_class(nb::module_ &m) {
               "values.")
       .def_rw("tolerance", &Settings::tolerance, setting_doc("tolerance"))
       .def_rw("max_iterations", &Settings::max_iterations, setting_doc("max_iterations"))
+      .def_rw("relaxation", &Settings::relaxation, setting_doc("relaxation"))
+      .def_rw("relaxation_mode", &Settings::relaxation_mode, setting_doc("relaxation_mode"))
       .def_rw("storage", &Settings::storage, setting_doc("storage"))
       .def_rw("backend", &Settings::backend, setting_doc("backend"))
       .def_rw("factorization", &Settings::factorization, setting_doc("factorization"))
@@ -350,6 +391,7 @@ inline void register_settings_class(nb::module_ &m) {
                          "add() on the returned set has no effect."))
       .def_rw("output_name", &Settings::output_name, setting_doc("output_name"))
       .def_rw("capacity_delta", &Settings::capacity_delta, setting_doc("capacity_delta"))
+      .def_rw("capacity_scheme", &Settings::capacity_scheme, setting_doc("capacity_scheme"))
       .def_rw("pardiso", &Settings::pardiso,
               "PARDISO settings (see PardisoSettings), edited in place.")
       .def_rw("eigen", &Settings::eigen,
@@ -476,6 +518,9 @@ inline void register_resolution(nb::module_ &m) {
       .def_ro("tolerance", &ResolvedSettings::tolerance, setting_doc("tolerance"))
       .def_ro("max_iterations", &ResolvedSettings::max_iterations,
               setting_doc("max_iterations"))
+      .def_ro("relaxation", &ResolvedSettings::relaxation, setting_doc("relaxation"))
+      .def_ro("relaxation_mode", &ResolvedSettings::relaxation_mode,
+              setting_doc("relaxation_mode"))
       .def_ro("storage", &ResolvedSettings::storage, setting_doc("storage"))
       .def_ro("backend", &ResolvedSettings::backend, setting_doc("backend"))
       .def_ro("factorization", &ResolvedSettings::factorization,
@@ -497,6 +542,8 @@ inline void register_resolution(nb::module_ &m) {
       .def_ro("output_name", &ResolvedSettings::output_name, setting_doc("output_name"))
       .def_ro("capacity_delta", &ResolvedSettings::capacity_delta,
               setting_doc("capacity_delta"))
+      .def_ro("capacity_scheme", &ResolvedSettings::capacity_scheme,
+              setting_doc("capacity_scheme"))
       .def_ro("pardiso", &ResolvedSettings::pardiso, "Effective PARDISO settings.")
       .def_ro("eigen", &ResolvedSettings::eigen, "Effective Eigen settings.")
       .def_ro("accelerate", &ResolvedSettings::accelerate, "Effective Accelerate settings.")

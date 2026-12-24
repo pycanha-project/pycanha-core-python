@@ -28,7 +28,7 @@ class TestNetworkPart:
         part = cond.build_network_part(_plate_item(), gmm.CoordinateTransformation())
         assert len(part.node_numbers) == 12
         np.testing.assert_array_equal(part.node_numbers, np.arange(1, 13))
-        assert part.node_numbers.dtype == np.int32
+        assert part.node_numbers.dtype == np.int64
         assert not part.thermal_capacity.flags.writeable
         # rho * c * t over the whole unit plate.
         assert part.thermal_capacity.sum() == pytest.approx(2700.0 * 900.0 * 0.002)
@@ -55,8 +55,18 @@ class TestNetworkPart:
         nodes = model.nodes
         assert nodes.get_T(101) == 300.0
         assert nodes.get_fz(101) == pytest.approx(2.0)
-        with pytest.raises(ValueError):
-            cond.commit_network_parts(model, parts)
+        # A second commit writes the same network again.
+        again = cond.commit_network_parts(model, parts)
+        assert again.nodes_created == 24
+        assert nodes.num_nodes == 24
+        assert nodes.get_T(101) == 300.0
+
+        # A node number of the user refuses the commit whole.
+        taken = pcc.tmm.ThermalMathematicalModel("taken")
+        taken.add_node(101)
+        with pytest.raises(ValueError, match="101"):
+            cond.commit_network_parts(taken, parts)
+        assert taken.nodes.num_nodes == 1
 
     def test_node_areas_on_demand(self):
         model = pcc.tmm.ThermalModel("areas")

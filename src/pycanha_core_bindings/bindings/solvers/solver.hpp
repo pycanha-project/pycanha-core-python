@@ -145,6 +145,8 @@ void add_setting_attributes(Cls &cls, pycanha::solvers::SolverType type) {
   using pycanha::solvers::Settings;
   add_setting_attribute<&Settings::tolerance>(cls, "tolerance", type);
   add_setting_attribute<&Settings::max_iterations>(cls, "max_iterations", type);
+  add_setting_attribute<&Settings::relaxation>(cls, "relaxation", type);
+  add_setting_attribute<&Settings::relaxation_mode>(cls, "relaxation_mode", type);
   add_setting_attribute<&Settings::storage>(cls, "storage", type);
   add_setting_attribute<&Settings::backend>(cls, "backend", type);
   add_setting_attribute<&Settings::factorization>(cls, "factorization", type);
@@ -159,6 +161,7 @@ void add_setting_attributes(Cls &cls, pycanha::solvers::SolverType type) {
   add_setting_attribute<&Settings::output_attributes>(cls, "output_attributes", type);
   add_setting_attribute<&Settings::output_name>(cls, "output_name", type);
   add_setting_attribute<&Settings::capacity_delta>(cls, "capacity_delta", type);
+  add_setting_attribute<&Settings::capacity_scheme>(cls, "capacity_scheme", type);
   add_group_view<PardisoView>(cls, "pardiso",
                               "The PARDISO settings (see PardisoView), written "
                               "through to this solver.",
@@ -223,8 +226,16 @@ inline void register_solver_base(nb::module_ &m) {
            "Unset one setting by name, so that it takes its default.")
       .def("resolved_settings", &Solver::resolved_settings,
            "The settings resolved for the current model, as initialize() would.")
-      .def_prop_ro("initialized", &Solver::initialized,
-                   "Whether initialize() has run (and deinitialize() not since).")
+      .def("is_initialized", &Solver::is_initialized,
+           "Whether solve() can run without another initialize(): initialize() "
+           "completed, and what it built still fits the model.\n\n"
+           "False before initialize() and after deinitialize(), and from the "
+           "moment the model's nodes or stored couplings change, a parameter "
+           "is added, removed or resized, or a formula changes in a way that "
+           "needs a new compile (see Formulas.compile_formulas). "
+           "JacobianPropagation also needs the list of formulas unchanged. New "
+           "values (of couplings, capacities, temperatures, loads or "
+           "parameters) never make it False.")
       .def_prop_ro("converged", &Solver::converged,
                    "The last solve() converged in every iteration loop.")
       .def(

@@ -183,11 +183,11 @@ inline void register_conduction(nb::module_& m) {
         "own network part from its definition (exact capacities, no "
         "triangulation unless it is cut); the parts are merged with the bulk "
         "calls. The node area is not set: see assign_node_areas. Radiative "
-        "couplings, "
-        "parameters, formulas and thermal data are left untouched. Raises "
-        "ValueError when the tmm already holds nodes or conductive couplings "
-        "(there is no merge semantics). Same as ThermalModel."
-        "build_tmm_from_gmm.");
+        "couplings "
+        "between nodes that stay, parameters and thermal data are left "
+        "untouched. A tmm that already holds nodes or conductive couplings is "
+        "rebuilt; ValueError when a node, a coupling or a formula of the user "
+        "or of a file is in the way. Same as ThermalModel.build_tmm_from_gmm.");
 
   // ---- network parts ------------------------------------------------------
   using pycanha::bindings::tmm::view_of;
@@ -299,10 +299,11 @@ inline void register_conduction(nb::module_& m) {
       },
       "tmm"_a, "parts"_a, "options"_a = cond::TmmBuildOptions{},
       nb::call_guard<pycanha::bindings::utils::LogDrainGuard>(),
-      "Merge network parts and write them into an empty tmm with the bulk "
-      "calls (parts are not copied). Parts whose node numbers do not "
-      "interleave are appended as they are; others are merged first. Raises "
-      "ValueError when the tmm already holds nodes or conductive couplings.");
+      "Merge network parts and write them into the tmm with the bulk calls "
+      "(parts are not copied). Parts whose node numbers do not interleave are "
+      "appended as they are; others are merged first. A tmm that already "
+      "holds nodes or conductive couplings is rebuilt, as build_tmm_from_gmm "
+      "does.");
 
   m.def("assign_node_areas", &cond::assign_node_areas, "model"_a,
         nb::call_guard<pycanha::bindings::utils::LogDrainGuard>(),

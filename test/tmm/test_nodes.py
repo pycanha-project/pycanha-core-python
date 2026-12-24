@@ -97,12 +97,16 @@ class TestNodesContainer:
         getattr(nodes, setter)(1, 77.7)
         assert getattr(nodes, getter)(1) == pytest.approx(77.7)
 
-    def test_literal_C_get_set(self):
-        # TODO: set_literal_C accepts only str, not float
+    def test_a_load_is_stored_from_its_first_value(self):
         nodes = Nodes()
         nodes.add_node(Node(1))
-        nodes.set_literal_C(1, "55.0")
-        assert nodes.get_literal_C(1) == "55.0"
+        qi = pcc.tmm.NodeAttribute.QI
+        nodes.set_qi(1, 0.0)
+        assert nodes.is_load_dense(qi) is False
+        nodes.set_qi(1, 2.0)
+        assert nodes.is_load_dense(qi) is True
+        assert nodes.is_load_dense(pcc.tmm.NodeAttribute.QS) is False
+        assert nodes.is_load_dense(pcc.tmm.NodeAttribute.T) is False
 
     def test_get_node_from_node_num(self):
         nodes = Nodes()

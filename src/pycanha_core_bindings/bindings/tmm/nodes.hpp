@@ -13,6 +13,7 @@
 #include <nanobind/stl/vector.h>
 
 #include "bindings/tmm/bulk.hpp"
+#include "bindings/utils/stored_doc.hpp"
 #include "pycanha-core/tmm/bulk.hpp"
 #include "pycanha-core/tmm/node.hpp"
 #include "pycanha-core/tmm/nodes.hpp"
@@ -73,13 +74,10 @@ inline void Node_b(nb::module_ &m) {
       .def_prop_rw("eps", &Node::get_eps, &Node::set_eps, "IR emissivity [-].")
       .def_prop_rw("aph", &Node::get_aph, &Node::set_aph,
                    "Solar absorptivity [-].")
-      .def_prop_rw("literal_C", &Node::get_literal_C, &Node::set_literal_C,
-                   "Literal (formula) representation of thermal capacity.")
       .def(
           "int_node_num",
           [](Node &self) {
-            const auto internal_node_num = self.get_int_node_num();
-            return internal_node_num.has_value() ? *internal_node_num : -1;
+            return self.get_int_node_num().value_or(-1);
           },
           "Return the internal (solver) node index, or -1 if standalone.")
       .def(
@@ -91,14 +89,78 @@ inline void Node_b(nb::module_ &m) {
            "Memory address of the parent Nodes container.");
 }
 
+// The calls of one quantity of a node: get, set and the address of the value.
+struct NodeValueCalls {
+  double (Nodes::*get)(NodeNum);
+  bool (Nodes::*set)(NodeNum, double);
+  double *(Nodes::*value_ref)(NodeNum);
+};
+
+struct NodeValueNames {
+  const char *get;
+  const char *set;
+  const char *pointer;
+};
+
+inline void bind_node_value(nb::class_<Nodes> &cls, const NodeValueNames &names,
+                            const std::string &quantity,
+                            const NodeValueCalls &calls) {
+  using utils::stored_doc;
+  cls.def(names.get, calls.get, "node_num"_a,
+          stored_doc("Get " + quantity + " of a node."))
+      .def(names.set, calls.set, "node_num"_a, "value"_a,
+           stored_doc("Set " + quantity +
+                      " of a node. False when the node does not exist."))
+      .def(
+          names.pointer,
+          [value_ref = calls.value_ref](Nodes &self, NodeNum node_num) {
+            return reinterpret_cast<std::uintptr_t>((self.*value_ref)(node_num));
+          },
+          "node_num"_a,
+          stored_doc("Memory address of the " + quantity +
+                     " of a node (0 when the node does not exist). It is lost "
+                     "when a node is added, removed or moved."));
+}
+
+inline void bind_node_values(nb::class_<Nodes> &cls) {
+  bind_node_value(cls, {"get_T", "set_T", "get_T_value_pointer"}, "temperature [K]",
+                  {&Nodes::get_T, &Nodes::set_T, &Nodes::get_T_value_ref});
+  bind_node_value(cls, {"get_C", "set_C", "get_C_value_pointer"}, "thermal capacity [J/K]",
+                  {&Nodes::get_C, &Nodes::set_C, &Nodes::get_C_value_ref});
+  bind_node_value(cls, {"get_qs", "set_qs", "get_qs_value_pointer"}, "solar heat load [W]",
+                  {&Nodes::get_qs, &Nodes::set_qs, &Nodes::get_qs_value_ref});
+  bind_node_value(cls, {"get_qa", "set_qa", "get_qa_value_pointer"}, "albedo heat load [W]",
+                  {&Nodes::get_qa, &Nodes::set_qa, &Nodes::get_qa_value_ref});
+  bind_node_value(cls, {"get_qe", "set_qe", "get_qe_value_pointer"}, "Earth IR heat load [W]",
+                  {&Nodes::get_qe, &Nodes::set_qe, &Nodes::get_qe_value_ref});
+  bind_node_value(cls, {"get_qi", "set_qi", "get_qi_value_pointer"},
+                  "internal dissipation heat load [W]",
+                  {&Nodes::get_qi, &Nodes::set_qi, &Nodes::get_qi_value_ref});
+  bind_node_value(cls, {"get_qr", "set_qr", "get_qr_value_pointer"},
+                  "other (residual) heat load [W]",
+                  {&Nodes::get_qr, &Nodes::set_qr, &Nodes::get_qr_value_ref});
+  bind_node_value(cls, {"get_a", "set_a", "get_a_value_pointer"}, "area [m^2]",
+                  {&Nodes::get_a, &Nodes::set_a, &Nodes::get_a_value_ref});
+  bind_node_value(cls, {"get_fx", "set_fx", "get_fx_value_pointer"}, "X coordinate [m]",
+                  {&Nodes::get_fx, &Nodes::set_fx, &Nodes::get_fx_value_ref});
+  bind_node_value(cls, {"get_fy", "set_fy", "get_fy_value_pointer"}, "Y coordinate [m]",
+                  {&Nodes::get_fy, &Nodes::set_fy, &Nodes::get_fy_value_ref});
+  bind_node_value(cls, {"get_fz", "set_fz", "get_fz_value_pointer"}, "Z coordinate [m]",
+                  {&Nodes::get_fz, &Nodes::set_fz, &Nodes::get_fz_value_ref});
+  bind_node_value(cls, {"get_eps", "set_eps", "get_eps_value_pointer"}, "IR emissivity [-]",
+                  {&Nodes::get_eps, &Nodes::set_eps, &Nodes::get_eps_value_ref});
+  bind_node_value(cls, {"get_aph", "set_aph", "get_aph_value_pointer"}, "solar absorptivity [-]",
+                  {&Nodes::get_aph, &Nodes::set_aph, &Nodes::get_aph_value_ref});
+}
+
 inline void Nodes_b(nb::module_ &m) {
   nb::class_<Nodes> cls(
       m, "Nodes",
       "Collection of thermal nodes.\n\n"
-      "Stores nodes efficiently using dense vectors for temperature\n"
-      "and capacity, and sparse vectors for heat loads and other\n"
-      "attributes. Nodes are auto-sorted: diffusive nodes first,\n"
-      "then boundary nodes.");
+      "Temperatures and capacities are stored in dense vectors. Each heat\n"
+      "load stores nothing while it is zero on every node, and one value\n"
+      "per node from then on. The other attributes are sparse. Nodes are\n"
+      "auto-sorted: diffusive nodes first, then boundary nodes.");
   cls.def(nb::init<>(), "Create an empty Nodes container.")
       .def_prop_rw(
           "estimated_number_of_nodes",
@@ -107,87 +169,35 @@ inline void Nodes_b(nb::module_ &m) {
             self.estimated_number_of_nodes = value;
           },
           "Hint for pre-allocating internal storage.")
-      .def("add_node", &Nodes::add_node, "node"_a,
+      .def("add_node", nb::overload_cast<Node &>(&Nodes::add_node), "node"_a,
            "Add a node to the container.")
-      .def("remove_node", &Nodes::remove_node, "node_num"_a,
-           "Remove a node by its user node number.")
-      .def("is_node", &Nodes::is_node, "node_num"_a,
-           "Check whether a node with the given number exists.")
+      .def("remove_node", nb::overload_cast<NodeNum>(&Nodes::remove_node),
+           "node_num"_a, "Remove a node by its user node number.")
+      .def("is_node", nb::overload_cast<NodeNum>(&Nodes::is_node, nb::const_),
+           "node_num"_a, "Check whether a node with the given number exists.")
       .def(
           "get_type",
-          [](Nodes &self, int node_num) {
+          [](Nodes &self, NodeNum node_num) {
             return static_cast<NodeType>(self.get_type(node_num));
           },
           "node_num"_a, "Get the type of a node (DIFFUSIVE or BOUNDARY).")
       .def(
           "set_type",
-          [](Nodes &self, int node_num, NodeType node_type) {
+          [](Nodes &self, NodeNum node_num, NodeType node_type) {
             return self.set_type(node_num, static_cast<char>(node_type));
           },
           "node_num"_a, "node_type"_a,
           "Set the type of a node (DIFFUSIVE or BOUNDARY). The node moves to "
           "the other block, which reorders every node and coupling once; for "
           "many nodes use set_types.")
-      .def("get_T", &Nodes::get_T, "node_num"_a,
-           "Get temperature [K] of a node.")
-      .def("set_T", &Nodes::set_T, "node_num"_a, "value"_a,
-           "Set temperature [K] of a node.")
-      .def("get_C", &Nodes::get_C, "node_num"_a,
-           "Get thermal capacity [J/K] of a node.")
-      .def("set_C", &Nodes::set_C, "node_num"_a, "value"_a,
-           "Set thermal capacity [J/K] of a node.")
-      .def("get_qs", &Nodes::get_qs, "node_num"_a,
-           "Get solar heat load [W] of a node.")
-      .def("set_qs", &Nodes::set_qs, "node_num"_a, "value"_a,
-           "Set solar heat load [W] of a node.")
-      .def("get_qa", &Nodes::get_qa, "node_num"_a,
-           "Get albedo heat load [W] of a node.")
-      .def("set_qa", &Nodes::set_qa, "node_num"_a, "value"_a,
-           "Set albedo heat load [W] of a node.")
-      .def("get_qe", &Nodes::get_qe, "node_num"_a,
-           "Get Earth IR heat load [W] of a node.")
-      .def("set_qe", &Nodes::set_qe, "node_num"_a, "value"_a,
-           "Set Earth IR heat load [W] of a node.")
-      .def("get_qi", &Nodes::get_qi, "node_num"_a,
-           "Get internal dissipation heat load [W] of a node.")
-      .def("set_qi", &Nodes::set_qi, "node_num"_a, "value"_a,
-           "Set internal dissipation heat load [W] of a node.")
-      .def("get_qr", &Nodes::get_qr, "node_num"_a,
-           "Get other (residual) heat load [W] of a node.")
-      .def("set_qr", &Nodes::set_qr, "node_num"_a, "value"_a,
-           "Set other (residual) heat load [W] of a node.")
-      .def("get_a", &Nodes::get_a, "node_num"_a, "Get area [m^2] of a node.")
-      .def("set_a", &Nodes::set_a, "node_num"_a, "value"_a,
-           "Set area [m^2] of a node.")
-      .def("get_fx", &Nodes::get_fx, "node_num"_a,
-           "Get X coordinate [m] of a node.")
-      .def("set_fx", &Nodes::set_fx, "node_num"_a, "value"_a,
-           "Set X coordinate [m] of a node.")
-      .def("get_fy", &Nodes::get_fy, "node_num"_a,
-           "Get Y coordinate [m] of a node.")
-      .def("set_fy", &Nodes::set_fy, "node_num"_a, "value"_a,
-           "Set Y coordinate [m] of a node.")
-      .def("get_fz", &Nodes::get_fz, "node_num"_a,
-           "Get Z coordinate [m] of a node.")
-      .def("set_fz", &Nodes::set_fz, "node_num"_a, "value"_a,
-           "Set Z coordinate [m] of a node.")
-      .def("get_eps", &Nodes::get_eps, "node_num"_a,
-           "Get IR emissivity [-] of a node.")
-      .def("set_eps", &Nodes::set_eps, "node_num"_a, "value"_a,
-           "Set IR emissivity [-] of a node.")
-      .def("get_aph", &Nodes::get_aph, "node_num"_a,
-           "Get solar absorptivity [-] of a node.")
-      .def("set_aph", &Nodes::set_aph, "node_num"_a, "value"_a,
-           "Set solar absorptivity [-] of a node.")
-      .def("get_literal_C", &Nodes::get_literal_C, "node_num"_a,
-           "Get literal (formula) representation of thermal capacity.")
-      .def("set_literal_C", &Nodes::set_literal_C, "node_num"_a, "literal"_a,
-           "Set literal (formula) representation of thermal capacity.")
-      .def("get_idx_from_node_num", &Nodes::get_idx_from_node_num, "node_num"_a,
+      .def("get_idx_from_node_num",
+           nb::overload_cast<NodeNum>(&Nodes::get_idx_from_node_num, nb::const_),
+           "node_num"_a,
            "Get internal index from user node number, or None if not found.")
       .def("get_node_num_from_idx", &Nodes::get_node_num_from_idx, "idx"_a,
            "Get user node number from internal index, or None if invalid.")
-      .def("get_node_from_node_num", &Nodes::get_node_from_node_num,
+      .def("get_node_from_node_num",
+           nb::overload_cast<NodeNum>(&Nodes::get_node_from_node_num),
            nb::rv_policy::move, "node_num"_a,
            "Get a Node object by user node number.")
       .def("get_node_from_idx", &Nodes::get_node_from_idx, nb::rv_policy::move,
@@ -199,111 +209,12 @@ inline void Nodes_b(nb::module_ &m) {
                    "Number of boundary nodes.")
       .def("is_mapped", &Nodes::is_mapped,
            "Check whether the internal node-number map is up to date.")
-      .def(
-          "get_T_value_pointer",
-          [](Nodes &self, int node_num) {
-            return reinterpret_cast<std::uintptr_t>(
-                self.get_T_value_ref(node_num));
-          },
-          "node_num"_a,
-          "Memory address of the temperature value for formula binding.")
-      .def(
-          "get_C_value_pointer",
-          [](Nodes &self, int node_num) {
-            return reinterpret_cast<std::uintptr_t>(
-                self.get_C_value_ref(node_num));
-          },
-          "node_num"_a,
-          "Memory address of the thermal capacity value for formula binding.")
-      .def(
-          "get_qs_value_pointer",
-          [](Nodes &self, int node_num) {
-            return reinterpret_cast<std::uintptr_t>(
-                self.get_qs_value_ref(node_num));
-          },
-          "node_num"_a,
-          "Memory address of the solar heat load value for formula binding.")
-      .def(
-          "get_qa_value_pointer",
-          [](Nodes &self, int node_num) {
-            return reinterpret_cast<std::uintptr_t>(
-                self.get_qa_value_ref(node_num));
-          },
-          "node_num"_a,
-          "Memory address of the albedo heat load value for formula binding.")
-      .def(
-          "get_qe_value_pointer",
-          [](Nodes &self, int node_num) {
-            return reinterpret_cast<std::uintptr_t>(
-                self.get_qe_value_ref(node_num));
-          },
-          "node_num"_a,
-          "Memory address of the Earth IR heat load value for formula binding.")
-      .def(
-          "get_qi_value_pointer",
-          [](Nodes &self, int node_num) {
-            return reinterpret_cast<std::uintptr_t>(
-                self.get_qi_value_ref(node_num));
-          },
-          "node_num"_a,
-          "Memory address of the internal heat load value for formula binding.")
-      .def(
-          "get_qr_value_pointer",
-          [](Nodes &self, int node_num) {
-            return reinterpret_cast<std::uintptr_t>(
-                self.get_qr_value_ref(node_num));
-          },
-          "node_num"_a,
-          "Memory address of the residual heat load value for formula binding.")
-      .def(
-          "get_a_value_pointer",
-          [](Nodes &self, int node_num) {
-            return reinterpret_cast<std::uintptr_t>(
-                self.get_a_value_ref(node_num));
-          },
-          "node_num"_a, "Memory address of the area value for formula binding.")
-      .def(
-          "get_fx_value_pointer",
-          [](Nodes &self, int node_num) {
-            return reinterpret_cast<std::uintptr_t>(
-                self.get_fx_value_ref(node_num));
-          },
-          "node_num"_a,
-          "Memory address of the X coordinate value for formula binding.")
-      .def(
-          "get_fy_value_pointer",
-          [](Nodes &self, int node_num) {
-            return reinterpret_cast<std::uintptr_t>(
-                self.get_fy_value_ref(node_num));
-          },
-          "node_num"_a,
-          "Memory address of the Y coordinate value for formula binding.")
-      .def(
-          "get_fz_value_pointer",
-          [](Nodes &self, int node_num) {
-            return reinterpret_cast<std::uintptr_t>(
-                self.get_fz_value_ref(node_num));
-          },
-          "node_num"_a,
-          "Memory address of the Z coordinate value for formula binding.")
-      .def(
-          "get_eps_value_pointer",
-          [](Nodes &self, int node_num) {
-            return reinterpret_cast<std::uintptr_t>(
-                self.get_eps_value_ref(node_num));
-          },
-          "node_num"_a,
-          "Memory address of the IR emissivity value for formula binding.")
-      .def(
-          "get_aph_value_pointer",
-          [](Nodes &self, int node_num) {
-            return reinterpret_cast<std::uintptr_t>(
-                self.get_aph_value_ref(node_num));
-          },
-          "node_num"_a,
-          "Memory address of the solar absorptivity value for formula "
-          "binding.");
+      .def("is_load_dense", &Nodes::is_load_dense, "attribute"_a,
+           "True when the load (QS, QA, QE, QI or QR) stores one value per "
+           "node, False when it stores nothing and every value reads as zero. "
+           "False for any other attribute.");
 
+  bind_node_values(cls);
   bind_add_nodes(cls, [](Nodes &self, const NodeBatch &batch) { return self.add_nodes(batch); });
   // After the array overloads: nanobind tries overloads in order, and a list
   // caster tried first would turn a large numpy array into a Python list

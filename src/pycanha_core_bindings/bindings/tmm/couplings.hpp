@@ -45,26 +45,26 @@ inline void Coupling_b(nb::module_ &m) {
 }
 
 inline void CouplingMatrices_b(nb::module_ &m) {
-  nb::class_<CouplingMatrices>(m, "CouplingMatrices",
+  nb::class_<CouplingMatrices> cls(m, "CouplingMatrices",
                                "Sparse coupling matrices (dd, db, bb blocks).\n\n"
                                "Stores conductance values in three sparse matrices:\n"
                                "diffusive-diffusive, diffusive-boundary, and\n"
-                               "boundary-boundary. Indexed by internal node indices.")
-      .def(nb::init<>(), "Create empty coupling matrices.")
+                               "boundary-boundary. Indexed by internal node indices.");
+  cls.def(nb::init<>(), "Create empty coupling matrices.")
       .def_prop_ro("num_diff_nodes",
                    [](CouplingMatrices &self) {
-                     return static_cast<Index>(self.sparse_dd.rows());
+                     return static_cast<Index>(self.sparse_dd().rows());
                    },
                    "Number of diffusive nodes in the matrices.")
       .def_prop_ro("num_bound_nodes",
                    [](CouplingMatrices &self) {
-                     return static_cast<Index>(self.sparse_db.cols());
+                     return static_cast<Index>(self.sparse_db().cols());
                    },
                    "Number of boundary nodes in the matrices.")
       .def_prop_ro("num_nodes",
                    [](CouplingMatrices &self) {
-                     return static_cast<Index>(self.sparse_db.rows() +
-                                               self.sparse_db.cols());
+                     return static_cast<Index>(self.sparse_db().rows() +
+                                               self.sparse_db().cols());
                    },
                    "Total number of nodes in the matrices.")
       .def_prop_ro("structure_version", &CouplingMatrices::structure_version,
@@ -138,23 +138,8 @@ inline void CouplingMatrices_b(nb::module_ &m) {
            &CouplingMatrices::coupling_exists_from_idxs, "idx1"_a, "idx2"_a,
            "Check whether a coupling exists between two internal indices.")
       .def("print_sparse", &CouplingMatrices::print_sparse,
-           "Print the sparse matrices to the logger (debug).")
-      .def(
-          "append_couplings",
-          [](CouplingMatrices &self, const InArray<std::int32_t> &idx_1,
-             const InArray<std::int32_t> &idx_2, const DoubleArray &values,
-             std::int32_t offset) {
-            const std::vector<CouplingChunk> chunks{
-                CouplingChunk{.idx_1 = span_of(idx_1),
-                              .idx_2 = span_of(idx_2),
-                              .values = span_of(values),
-                              .offset = offset}};
-            return self.append_couplings(chunks);
-          },
-          "idx_1"_a, "idx_2"_a, "values"_a, "offset"_a = 0,
-          "Append couplings by internal node index (offset + idx) straight "
-          "into the storage, in (lower, higher) index order after every "
-          "stored coupling; see Couplings.append_couplings.");
+           "Print the sparse matrices to the logger (debug).");
+  bind_append_couplings(cls);
 }
 
 inline void Couplings_b(nb::module_ &m) {
@@ -172,11 +157,13 @@ inline void Couplings_b(nb::module_ &m) {
           },
           nb::rv_policy::reference_internal,
           "Return a reference to the underlying CouplingMatrices.")
-      .def("get_coupling_value", &Couplings::get_coupling_value, "node_num_1"_a,
-           "node_num_2"_a,
+      .def("get_coupling_value",
+           nb::overload_cast<Index, Index>(&Couplings::get_coupling_value),
+           "node_num_1"_a, "node_num_2"_a,
            "Get the conductance value between two nodes.")
-      .def("set_coupling_value", &Couplings::set_coupling_value, "node_num_1"_a,
-           "node_num_2"_a, "value"_a,
+      .def("set_coupling_value",
+           nb::overload_cast<Index, Index, double>(&Couplings::set_coupling_value),
+           "node_num_1"_a, "node_num_2"_a, "value"_a,
            "Set the conductance value between two nodes.")
       .def(
           "add_ovw_coupling",
@@ -241,11 +228,13 @@ inline void Couplings_b(nb::module_ &m) {
           },
           "node_num_1"_a, "node_num_2"_a,
           "Memory address of the coupling value for formula binding.")
-      .def("get_coupling_value_address", &Couplings::get_coupling_value_address,
+      .def("get_coupling_value_address",
+           nb::overload_cast<Index, Index>(&Couplings::get_coupling_value_address),
            "node_num_1"_a, "node_num_2"_a,
            "Memory address (as int) of the coupling value.")
-      .def("coupling_exists", &Couplings::coupling_exists, "node_num_1"_a,
-           "node_num_2"_a,
+      .def("coupling_exists",
+           nb::overload_cast<Index, Index>(&Couplings::coupling_exists),
+           "node_num_1"_a, "node_num_2"_a,
            "Check whether a coupling exists between two nodes.")
       .def("get_coupling_from_coupling_idx",
            &Couplings::get_coupling_from_coupling_idx, "idx"_a,
@@ -269,10 +258,12 @@ inline void ConductiveCouplings_b(nb::module_ &m) {
                &ConductiveCouplings::add_coupling),
            "coupling"_a,
            "Add a conductive coupling from a Coupling object.")
-      .def("set_coupling_value", &ConductiveCouplings::set_coupling_value,
+      .def("set_coupling_value",
+           nb::overload_cast<Index, Index, double>(&ConductiveCouplings::set_coupling_value),
            "node_num_1"_a, "node_num_2"_a, "value"_a,
            "Set the conductive coupling value [W/K] between two nodes.")
-      .def("get_coupling_value", &ConductiveCouplings::get_coupling_value,
+      .def("get_coupling_value",
+           nb::overload_cast<Index, Index>(&ConductiveCouplings::get_coupling_value),
            "node_num_1"_a, "node_num_2"_a,
            "Get the conductive coupling value [W/K] between two nodes.");
   cls.def(
@@ -299,10 +290,12 @@ inline void RadiativeCouplings_b(nb::module_ &m) {
                &RadiativeCouplings::add_coupling),
            "coupling"_a,
            "Add a radiative coupling from a Coupling object.")
-      .def("set_coupling_value", &RadiativeCouplings::set_coupling_value,
+      .def("set_coupling_value",
+           nb::overload_cast<Index, Index, double>(&RadiativeCouplings::set_coupling_value),
            "node_num_1"_a, "node_num_2"_a, "value"_a,
            "Set the radiative coupling value [m^2] between two nodes.")
-      .def("get_coupling_value", &RadiativeCouplings::get_coupling_value,
+      .def("get_coupling_value",
+           nb::overload_cast<Index, Index>(&RadiativeCouplings::get_coupling_value),
            "node_num_1"_a, "node_num_2"_a,
            "Get the radiative coupling value [m^2] between two nodes.");
   cls.def(

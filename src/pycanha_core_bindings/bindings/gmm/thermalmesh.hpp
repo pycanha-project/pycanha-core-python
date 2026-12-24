@@ -14,7 +14,7 @@ using namespace pycanha::gmm;
 
 // Per-primitive thermal discretization: the two UV cut vectors, the two
 // per-physics active-side selectors, plus per-side (front = side1, back =
-// side2) thickness, color, bulk/optical material, and the four int32 fields
+// side2) thickness, color, bulk/optical material, and the four node number fields
 // driving face -> tmm-node assignment.
 // Validation is enforced in the C++ setters (invalid state throws).
 

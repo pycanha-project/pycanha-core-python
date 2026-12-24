@@ -10,6 +10,7 @@
 #include <cstdint>
 #include <memory>
 #include <span>
+#include <utility>
 
 #include "bindings/utils/logger.hpp"
 #include "pycanha-core/gmm/scene/geometry.hpp"
@@ -128,8 +129,12 @@ inline void GeometryGroupCutted_b(nb::module_& m) {
            "transform"_a = CoordinateTransformation(),
            "Create a cut group from targets and cutters. A target may be "
            "an item, a group or another cut group.")
-      .def("cut_with", &GeometryGroupCutted::cut_with, "cutter"_a,
-           "Add another cutter (must be a closed-solid GeometryItem).")
+      .def(
+          "cut_with",
+          [](GeometryGroupCutted& self, std::shared_ptr<GeometryItem> cutter) {
+            self.cut_with(std::move(cutter));
+          },
+          "cutter"_a, "Add another cutter (must be a closed-solid GeometryItem).")
       .def_prop_ro(
           "targets",
           [](const GeometryGroupCutted& self) {

@@ -14,7 +14,6 @@
 
 #include "pycanha-core/globals.hpp"
 #include "pycanha-core/io/esatan.hpp"
-#include "pycanha-core/parameters/variable.hpp"
 #include "pycanha-core/thermaldata/data_model.hpp"
 #include "pycanha-core/thermaldata/data_model_store.hpp"
 #include "pycanha-core/thermaldata/data_table_store.hpp"
@@ -43,8 +42,6 @@ inline void register_thermaldata_types(nb::module_ &m) {
   using pycanha::LookupTable1D;
   using pycanha::LookupTableVec1D;
   using pycanha::SparseTimeSeries;
-  using pycanha::TemperatureVariable;
-  using pycanha::TimeVariable;
 
   // ── Interpolation / Extrapolation enums ───────────────────────────────
 
@@ -584,44 +581,6 @@ inline void register_thermaldata_types(nb::module_ &m) {
                    "Number of stored output models.")
       .def_prop_ro("model_names", &DataModelStore::model_names,
                    "Names of all stored output models.");
-
-  // ── TimeVariable ──────────────────────────────────────────────────────
-
-  nb::class_<TimeVariable>(
-      m, "TimeVariable",
-      "A parameter whose value is driven by a lookup table of time.\n\n"
-      "Created via ThermalMathematicalModel.add_time_variable().")
-      .def_prop_ro("name", &TimeVariable::name, "Variable name.")
-      .def_prop_ro(
-          "lookup_table",
-          [](const TimeVariable &self) -> const LookupTable1D & {
-            return self.lookup_table();
-          },
-          nb::rv_policy::reference_internal,
-          "The underlying LookupTable1D.")
-      .def_prop_ro("current_value", &TimeVariable::current_value,
-                   "Current interpolated value.");
-
-  // ── TemperatureVariable ───────────────────────────────────────────────
-
-  nb::class_<TemperatureVariable>(
-      m, "TemperatureVariable",
-      "A variable evaluated as a function of temperature via a\n"
-      "lookup table.\n\n"
-      "Created via ThermalMathematicalModel.add_temperature_variable().")
-      .def(nb::init<std::string, LookupTable1D>(), "name"_a,
-           "lookup_table"_a,
-           "Create a temperature variable with the given lookup table.")
-      .def("evaluate", &TemperatureVariable::evaluate, "temperature"_a,
-           "Evaluate the variable at a given temperature.")
-      .def_prop_ro("name", &TemperatureVariable::name, "Variable name.")
-      .def_prop_ro(
-          "lookup_table",
-          [](const TemperatureVariable &self) -> const LookupTable1D & {
-            return self.lookup_table();
-          },
-          nb::rv_policy::reference_internal,
-          "The underlying LookupTable1D.");
 
   // ── read_tmd_transient free function ──────────────────────────────────
 

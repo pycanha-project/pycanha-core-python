@@ -14,7 +14,7 @@ Utilities
 
 .. autodata:: __version__
 
-   The installed ``pycanha-core`` distribution version, e.g. ``"0.24.0"``.
+   The installed ``pycanha-core`` distribution version, e.g. ``"0.25.0"``.
 
 .. autodata:: MKL_ENABLED
 

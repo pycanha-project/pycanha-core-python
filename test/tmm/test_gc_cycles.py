@@ -14,25 +14,6 @@ import pycanha_core as pcc
 
 
 class TestTmmCallbackCycles:
-    def test_python_apply_formulas_cycle_is_collected(self):
-        tmm = pcc.tmm.ThermalMathematicalModel("model")
-
-        class Holder:
-            def __init__(self, model):
-                self.model = model
-
-            def apply(self):
-                pass
-
-        holder = Holder(tmm)
-        tmm.python_apply_formulas = holder.apply
-        probe = weakref.ref(holder)
-
-        del tmm, holder
-        gc.collect()
-
-        assert probe() is None
-
     def test_extern_callback_cycles_are_collected(self):
         tmm = pcc.tmm.ThermalMathematicalModel("model")
 
@@ -57,9 +38,9 @@ class TestTmmCallbackCycles:
     def test_assigned_callback_still_fires(self):
         tmm = pcc.tmm.ThermalMathematicalModel("model")
         hits = []
-        tmm.python_apply_formulas = lambda: hits.append(1)
+        tmm.python_extern_callback_solver_loop = lambda: hits.append(1)
 
-        tmm.python_apply_formulas()
+        tmm.python_extern_callback_solver_loop()
 
         assert hits == [1]
 

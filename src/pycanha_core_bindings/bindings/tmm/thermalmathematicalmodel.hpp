@@ -21,7 +21,6 @@
 #include "pycanha-core/io/esatan.hpp"
 #include "pycanha-core/parameters/formulas.hpp"
 #include "pycanha-core/parameters/parameters.hpp"
-#include "pycanha-core/parameters/variable.hpp"
 #include "pycanha-core/solvers/callback_registry.hpp"
 #include "pycanha-core/solvers/solver_registry.hpp"
 #include "pycanha-core/thermaldata/dense_time_series.hpp"
@@ -84,26 +83,47 @@ inline void register_entities_helper(nb::module_ &m) {
       m, "EntitiesHelper",
       "Structured helper for constructing thermal entities\n"
       "without manually passing the network.")
-      .def("attribute", &EntitiesHelper::attribute, "token"_a, "node_num"_a,
+      .def("attribute",
+           nb::overload_cast<std::string_view, NodeNum>(
+               &EntitiesHelper::attribute, nb::const_),
+           "token"_a, "node_num"_a,
            "Create an entity from an attribute token and node number.")
-      .def("temperature", &EntitiesHelper::temperature, "node_num"_a,
+      .def("temperature",
+           nb::overload_cast<NodeNum>(&EntitiesHelper::temperature, nb::const_),
+           "node_num"_a,
            "Create a temperature entity for a node.")
-      .def("capacity", &EntitiesHelper::capacity, "node_num"_a,
+      .def("capacity",
+           nb::overload_cast<NodeNum>(&EntitiesHelper::capacity, nb::const_),
+           "node_num"_a,
            "Create a thermal-capacity entity for a node.")
-      .def("solar_heat", &EntitiesHelper::solar_heat, "node_num"_a,
+      .def("solar_heat",
+           nb::overload_cast<NodeNum>(&EntitiesHelper::solar_heat, nb::const_),
+           "node_num"_a,
            "Create a solar-heat entity for a node.")
-      .def("albedo_heat", &EntitiesHelper::albedo_heat, "node_num"_a,
+      .def("albedo_heat",
+           nb::overload_cast<NodeNum>(&EntitiesHelper::albedo_heat, nb::const_),
+           "node_num"_a,
            "Create an albedo-heat entity for a node.")
-      .def("earth_ir", &EntitiesHelper::earth_ir, "node_num"_a,
+      .def("earth_ir",
+           nb::overload_cast<NodeNum>(&EntitiesHelper::earth_ir, nb::const_),
+           "node_num"_a,
            "Create an Earth-IR entity for a node.")
-      .def("internal_heat", &EntitiesHelper::internal_heat, "node_num"_a,
+      .def("internal_heat",
+           nb::overload_cast<NodeNum>(&EntitiesHelper::internal_heat, nb::const_),
+           "node_num"_a,
            "Create an internal-heat entity for a node.")
-      .def("other_heat", &EntitiesHelper::other_heat, "node_num"_a,
+      .def("other_heat",
+           nb::overload_cast<NodeNum>(&EntitiesHelper::other_heat, nb::const_),
+           "node_num"_a,
            "Create an other-heat entity for a node.")
-      .def("conductive_coupling", &EntitiesHelper::conductive_coupling,
+      .def("conductive_coupling",
+           nb::overload_cast<NodeNum, NodeNum>(
+               &EntitiesHelper::conductive_coupling, nb::const_),
            "node_num_1"_a, "node_num_2"_a,
            "Create a conductive-coupling entity.")
-      .def("radiative_coupling", &EntitiesHelper::radiative_coupling,
+      .def("radiative_coupling",
+           nb::overload_cast<NodeNum, NodeNum>(
+               &EntitiesHelper::radiative_coupling, nb::const_),
            "node_num_1"_a, "node_num_2"_a,
            "Create a radiative-coupling entity.");
 }
@@ -123,8 +143,7 @@ inline int tmm_tp_traverse(PyObject *self, visitproc visit, void *arg) {
   auto *model = nb::inst_ptr<pycanha::ThermalMathematicalModel>(self);
   using FunctionCaster = nb::detail::type_caster<std::function<void()>>;
   for (const std::function<void()> *slot :
-       {&model->python_apply_formulas,
-        &model->python_extern_callback_solver_loop,
+       {&model->python_extern_callback_solver_loop,
         &model->python_extern_callback_transient_time_change,
         &model->python_extern_callback_transient_after_timestep}) {
     if (const auto *wrapper = slot->target<FunctionCaster::pyfunc_wrapper_t>()) {
@@ -139,7 +158,6 @@ inline int tmm_tp_clear(PyObject *self) {
     return 0;
   }
   auto *model = nb::inst_ptr<pycanha::ThermalMathematicalModel>(self);
-  model->python_apply_formulas = []() {};
   model->python_extern_callback_solver_loop = []() {};
   model->python_extern_callback_transient_time_change = []() {};
   model->python_extern_callback_transient_after_timestep = []() {};
@@ -228,8 +246,8 @@ inline void register_thermal_model(nb::module_ &m) {
            "through-thickness conductors the conductively active ones imply. "
            "Capacities are exact for the geometry; nothing is triangulated "
            "unless an item is cut. The node area is not set: see "
-           "pycanha_core.conduction.assign_node_areas. Requires an empty tmm; "
-           "returns a TmmBuildReport. See pycanha_core.conduction.");
+           "pycanha_core.conduction.assign_node_areas. A tmm that is not empty is "
+           "rebuilt. Returns a TmmBuildReport. See pycanha_core.conduction.");
 }
 
 inline void register_thermal_mathematical_model(nb::module_ &m) {
@@ -237,19 +255,15 @@ inline void register_thermal_mathematical_model(nb::module_ &m) {
   using pycanha::Coupling;
   using pycanha::EntitiesHelper;
   using pycanha::ESATANReader;
-  using pycanha::ExtrapolationMethod;
   using pycanha::Formulas;
   using pycanha::Index;
-  using pycanha::InterpolationMethod;
   using pycanha::Node;
   using pycanha::Nodes;
   using pycanha::Parameters;
   using pycanha::RadiativeCouplings;
-  using pycanha::TemperatureVariable;
   using pycanha::ThermalData;
   using pycanha::ThermalMathematicalModel;
   using pycanha::ThermalNetwork;
-  using pycanha::TimeVariable;
   using pycanha::solvers::SolverRegistry;
 
   using PairFlowMethod =
@@ -381,16 +395,15 @@ inline void register_thermal_mathematical_model(nb::module_ &m) {
           "node"_a, "Add a Node object to the model.")
       .def(
           "add_node",
-          [](ThermalMathematicalModel &self, int node_num) {
-            self.add_node(static_cast<Index>(node_num));
+          [](ThermalMathematicalModel &self, Index node_num) {
+            self.add_node(node_num);
           },
           "node_num"_a, "Add a default node by user node number.")
       .def(
           "add_conductive_coupling",
-          [](ThermalMathematicalModel &self, int node_1, int node_2,
+          [](ThermalMathematicalModel &self, Index node_1, Index node_2,
              double value) {
-            self.add_conductive_coupling(static_cast<Index>(node_1),
-                                         static_cast<Index>(node_2), value);
+            self.add_conductive_coupling(node_1, node_2, value);
           },
           "node_1"_a, "node_2"_a, "value"_a,
           "Add a conductive coupling [W/K] between two nodes.")
@@ -402,10 +415,9 @@ inline void register_thermal_mathematical_model(nb::module_ &m) {
           "coupling"_a, "Add a conductive coupling from a Coupling object.")
       .def(
           "add_radiative_coupling",
-          [](ThermalMathematicalModel &self, int node_1, int node_2,
+          [](ThermalMathematicalModel &self, Index node_1, Index node_2,
              double value) {
-            self.add_radiative_coupling(static_cast<Index>(node_1),
-                                        static_cast<Index>(node_2), value);
+            self.add_radiative_coupling(node_1, node_2, value);
           },
           "node_1"_a, "node_2"_a, "value"_a,
           "Add a radiative coupling [m^2] between two nodes.")
@@ -439,60 +451,6 @@ inline void register_thermal_mathematical_model(nb::module_ &m) {
            "Resolve an entity string to an Entity, or None if invalid.")
       .def("entity", &ThermalMathematicalModel::entity, "text"_a,
            "Resolve an entity string to an Entity, raising if invalid.")
-      // ── Time variables ──────────────────────────────────────────────
-      .def(
-          "add_time_variable",
-          [](ThermalMathematicalModel &self, const std::string &name,
-             Eigen::VectorXd x_data, Eigen::VectorXd y_data,
-             InterpolationMethod interp, ExtrapolationMethod extrap) {
-            self.add_time_variable(name, std::move(x_data), std::move(y_data),
-                                   interp, extrap);
-          },
-          "name"_a, "x_data"_a, "y_data"_a,
-          "interpolation"_a = InterpolationMethod::Linear,
-          "extrapolation"_a = ExtrapolationMethod::Constant,
-          "Add a time-driven variable (parameter updated from a lookup table "
-          "of time).")
-      .def("remove_time_variable",
-           &ThermalMathematicalModel::remove_time_variable, "name"_a,
-           "Remove a time variable by name.")
-      .def("has_time_variable", &ThermalMathematicalModel::has_time_variable,
-           "name"_a,
-           "Check whether a time variable with the given name exists.")
-      .def(
-          "get_time_variable",
-          [](const ThermalMathematicalModel &self, const std::string &name)
-              -> const TimeVariable & { return self.get_time_variable(name); },
-          nb::rv_policy::reference_internal, "name"_a,
-          "Get a read-only reference to a time variable by name.")
-      // ── Temperature variables ───────────────────────────────────────
-      .def(
-          "add_temperature_variable",
-          [](ThermalMathematicalModel &self, const std::string &name,
-             Eigen::VectorXd x_data, Eigen::VectorXd y_data,
-             InterpolationMethod interp, ExtrapolationMethod extrap) {
-            self.add_temperature_variable(name, std::move(x_data),
-                                          std::move(y_data), interp, extrap);
-          },
-          "name"_a, "x_data"_a, "y_data"_a,
-          "interpolation"_a = InterpolationMethod::Linear,
-          "extrapolation"_a = ExtrapolationMethod::Constant,
-          "Add a temperature-driven variable (evaluated from a lookup table "
-          "of temperature).")
-      .def("remove_temperature_variable",
-           &ThermalMathematicalModel::remove_temperature_variable, "name"_a,
-           "Remove a temperature variable by name.")
-      .def("has_temperature_variable",
-           &ThermalMathematicalModel::has_temperature_variable, "name"_a,
-           "Check whether a temperature variable with the given name exists.")
-      .def(
-          "get_temperature_variable",
-          [](const ThermalMathematicalModel &self,
-             const std::string &name) -> const TemperatureVariable & {
-            return self.get_temperature_variable(name);
-          },
-          nb::rv_policy::reference_internal, "name"_a,
-          "Get a read-only reference to a temperature variable by name.")
       // ── Callbacks ───────────────────────────────────────────────────
       .def("callback_solver_loop",
            &ThermalMathematicalModel::callback_solver_loop,
@@ -514,22 +472,15 @@ inline void register_thermal_mathematical_model(nb::module_ &m) {
           "filepath"_a, "verbose"_a = false,
           "Read an ESATAN TMD file into this model.")
       .def_rw("callbacks_active", &ThermalMathematicalModel::callbacks_active,
-              "Master switch to enable/disable all callbacks.")
-      .def_rw("internal_callbacks_active",
-              &ThermalMathematicalModel::internal_callbacks_active,
-              "Enable/disable internal (C++) callbacks.")
+              "Turns the user callbacks (C and Python) on or off. The model time "
+              "and the formulas are updated in every callback regardless; the "
+              "formulas have their own switch, Formulas.active.")
       .def_rw("c_callbacks_active",
               &ThermalMathematicalModel::c_callbacks_active,
               "Enable/disable C function-pointer callbacks.")
       .def_rw("python_callbacks_active",
               &ThermalMathematicalModel::python_callbacks_active,
               "Enable/disable Python callbacks.")
-      .def_rw("python_formulas_active",
-              &ThermalMathematicalModel::python_formulas_active,
-              "Enable/disable Python formula evaluation during callbacks.")
-      .def_rw("python_apply_formulas",
-              &ThermalMathematicalModel::python_apply_formulas,
-              "Python callable invoked to apply formulas during callbacks.")
       .def_rw("python_extern_callback_solver_loop",
               &ThermalMathematicalModel::python_extern_callback_solver_loop,
               "Python callable invoked each solver iteration.")
@@ -559,10 +510,10 @@ inline void register_thermal_mathematical_model(nb::module_ &m) {
          nb::call_guard<pycanha::bindings::utils::LogDrainGuard>(), add_couplings_doc)
       .def(
           "add_conductive_couplings",
-          [](ThermalMathematicalModel &self, const InArray<NodeNum> &node_1,
-             const InArray<NodeNum> &node_2, const DoubleArray &values, CouplingMerge merge) {
-            return self.add_conductive_couplings(span_of(node_1), span_of(node_2),
-                                                 span_of(values), merge);
+          [](ThermalMathematicalModel &self, const InArray<std::int32_t> &node_1,
+             const InArray<std::int32_t> &node_2, const DoubleArray &values, CouplingMerge merge) {
+            return self.conductive_couplings().add_couplings(span_of(node_1), span_of(node_2),
+                                                             span_of(values), merge);
           },
           "node_1"_a, "node_2"_a, "values"_a, "merge"_a = CouplingMerge::OVERWRITE,
           nb::call_guard<pycanha::bindings::utils::LogDrainGuard>(), add_couplings_doc)
@@ -577,10 +528,10 @@ inline void register_thermal_mathematical_model(nb::module_ &m) {
           nb::call_guard<pycanha::bindings::utils::LogDrainGuard>(), add_couplings_doc)
       .def(
           "add_radiative_couplings",
-          [](ThermalMathematicalModel &self, const InArray<NodeNum> &node_1,
-             const InArray<NodeNum> &node_2, const DoubleArray &values, CouplingMerge merge) {
-            return self.add_radiative_couplings(span_of(node_1), span_of(node_2),
-                                                span_of(values), merge);
+          [](ThermalMathematicalModel &self, const InArray<std::int32_t> &node_1,
+             const InArray<std::int32_t> &node_2, const DoubleArray &values, CouplingMerge merge) {
+            return self.radiative_couplings().add_couplings(span_of(node_1), span_of(node_2),
+                                                            span_of(values), merge);
           },
           "node_1"_a, "node_2"_a, "values"_a, "merge"_a = CouplingMerge::OVERWRITE,
           nb::call_guard<pycanha::bindings::utils::LogDrainGuard>(), add_couplings_doc);
