@@ -153,6 +153,12 @@ _EXTENSION.__dict__.setdefault(
         "MKL_ENABLED",
         "ACCELERATE_ENABLED",
         "print_package_info",
+        "solver_threads",
+        "application_threads",
+        "set_threads",
+        "set_solver_threads",
+        "set_application_threads",
+        "physical_cores",
     ],
 )
 _EXTENSION.__path__ = [str(Path(__file__).resolve().parent)]

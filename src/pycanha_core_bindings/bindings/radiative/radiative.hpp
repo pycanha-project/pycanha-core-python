@@ -2,13 +2,19 @@
 #include <nanobind/eigen/dense.h>
 #include <nanobind/eigen/sparse.h>
 #include <nanobind/nanobind.h>
+#include <nanobind/stl/map.h>
 #include <nanobind/stl/optional.h>
+#include <nanobind/stl/set.h>
+#include <nanobind/stl/shared_ptr.h>
 #include <nanobind/stl/string.h>
+#include <nanobind/stl/variant.h>
 #include <nanobind/stl/vector.h>
 
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <optional>
+#include <set>
 #include <span>
 #include <string>
 #include <utility>
@@ -16,7 +22,10 @@
 
 #include "bindings/utils/logger.hpp"
 #include "pycanha-core/globals.hpp"
+#include "pycanha-core/gmm/geometrymodel.hpp"
 #include "pycanha-core/radiative/radiative.hpp"
+#include "pycanha-core/tmm/networkmerge.hpp"
+#include "pycanha-core/tmm/thermalmathematicalmodel.hpp"
 
 namespace pycanha::bindings::radiative {
 
@@ -63,8 +72,13 @@ inline void register_radiative(nb::module_& m) {
       m, "AccumLayout",
       "Accumulator buffer layout. Both layouts yield bit-identical results for "
       "the same seed (cells accumulate as integers).")
-      .value("Dense", rad::AccumLayout::Dense)
-      .value("Tiled", rad::AccumLayout::Tiled);
+      .value("Dense", rad::AccumLayout::Dense,
+             "One Nf x Nf buffer, the fast path of small models. A device that "
+             "cannot hold it in one buffer works in blocks, as Tiled, with the "
+             "same result.")
+      .value("Tiled", rad::AccumLayout::Tiled,
+             "Blocks of tile_rows x Nf, made sparse on the CPU one by one: for "
+             "large models.");
 
   // Spelled NONE because `None` is a Python keyword; the other two keep their
   // C++ spelling.
@@ -161,18 +175,27 @@ inline void register_radiative(nb::module_& m) {
           [](rad::MaterialTable* self,
              Eigen::Matrix<float, Eigen::Dynamic, 6> properties,
              Eigen::VectorXi face_material,
-             Eigen::Matrix<bool, Eigen::Dynamic, 1> face_active) {
+             Eigen::Matrix<bool, Eigen::Dynamic, 1> face_active,
+             std::vector<std::string> emissivity_ir_tables) {
             new (self) rad::MaterialTable{.properties = std::move(properties),
-                                          .emissivity_ir_tables = {},
+                                          .emissivity_ir_tables = std::move(emissivity_ir_tables),
                                           .face_material = std::move(face_material),
                                           .face_active = std::move(face_active)};
           },
           "properties"_a, "face_material"_a, "face_active"_a,
+          "emissivity_ir_tables"_a = std::vector<std::string>{},
           "Build from the (M, 6) material properties, the (Nf,) per-face "
-          "material index (-1 = none) and the (Nf,) per-face activity mask.")
+          "material index (-1 = none), the (Nf,) per-face activity mask and "
+          "the names of the emissivity tables (none, or one per material).")
       .def_rw("properties", &rad::MaterialTable::properties,
               "(M, 6) rows [eps_ir, spec_ir, tau_ir, alpha_sol, spec_sol, "
               "tau_sol].")
+      .def_rw("emissivity_ir_tables", &rad::MaterialTable::emissivity_ir_tables,
+              "Per row of `properties`, the name of the table that gives the IR "
+              "emissivity against temperature, or empty: an empty list, or one "
+              "entry per row. A trace reads the numbers in `properties`; only "
+              "RadiativeRetracer reads the tables. Reading returns a copy: "
+              "assign a whole list.")
       .def_rw("face_material", &rad::MaterialTable::face_material,
               "(Nf,) per-face row index into `properties`, or -1.")
       .def_rw("face_active", &rad::MaterialTable::face_active,
@@ -291,7 +314,9 @@ inline void register_radiative(nb::module_& m) {
           "Build an accumulator configuration.")
       .def_rw("layout", &rad::AccumConfig::layout, "Dense or Tiled.")
       .def_rw("tile_rows", &rad::AccumConfig::tile_rows,
-              "Tiled only; row-block height (0 is invalid, must be set).")
+              "Tiled only; row-block height (0 is invalid, must be set). A "
+              "device that cannot hold blocks of this height uses smaller "
+              "ones.")
       .def_rw("sparse_threshold", &rad::AccumConfig::sparse_threshold,
               "Drop result entries with abs(value) <= threshold (0 keeps any "
               "nonzero). The comparison is on the INTENSIVE value and happens "
@@ -585,6 +610,174 @@ inline void register_radiative(nb::module_& m) {
         "config"_a = rad::AccumConfig{},
         "Byte requirements of `config` on `scene`, so a run can fail fast "
         "with a clear message instead of exhausting device memory mid-trace.");
+
+  // ---- retracer -----------------------------------------------------------
+  nb::enum_<rad::PatternState>(
+      m, "PatternState",
+      "Optical states RadiativeRetracer.initialize() traces to find which node "
+      "pairs need a radiative coupling: each material whose IR emissivity is a "
+      "table takes, in every face,")
+      .value("LOW", rad::PatternState::LOW,
+             "its lowest emissivity (the smallest value of the table).")
+      .value("MID", rad::PatternState::MID,
+             "the mean of its lowest and highest emissivity.")
+      .value("HIGH", rad::PatternState::HIGH, "its highest emissivity.");
+
+  // nanobind converts each default when the function is defined, so a local is
+  // enough; the values are the core's.
+  const rad::RetracerOptions retracer_defaults{};
+  nb::class_<rad::RetracerOptions>(m, "RetracerOptions",
+                                   "Knobs of a RadiativeRetracer, fixed when it "
+                                   "is made.")
+      .def(
+          "__init__",
+          [](rad::RetracerOptions* self, const rad::TraceSettings& trace,
+             const rad::AccumConfig& accum, std::set<rad::PatternState> pattern_states,
+             rad::RetraceThreshold retrace_dT, bool write_back,
+             pycanha::ExistingCouplingOptions existing) {
+            new (self) rad::RetracerOptions{.trace = trace,
+                                            .accum = accum,
+                                            .pattern_states = std::move(pattern_states),
+                                            .retrace_dT = std::move(retrace_dT),
+                                            .write_back = write_back,
+                                            .existing = existing};
+          },
+          "trace"_a = retracer_defaults.trace, "accum"_a = retracer_defaults.accum,
+          "pattern_states"_a = retracer_defaults.pattern_states,
+          "retrace_dT"_a = retracer_defaults.retrace_dT,
+          "write_back"_a = retracer_defaults.write_back,
+          "existing"_a = retracer_defaults.existing, "Create the options.")
+      .def_rw("trace", &rad::RetracerOptions::trace,
+              "Rays per face, seed and the other settings of every trace. The "
+              "seed is fixed, so two runs of one model give the same couplings.")
+      .def_rw("accum", &rad::RetracerOptions::accum,
+              "Accumulator layout and sparse threshold, as for any exchange "
+              "trace.")
+      .def_rw("pattern_states", &rad::RetracerOptions::pattern_states,
+              "Optical states traced by initialize() to find the pattern. "
+              "Reading returns a copy: assign a whole set.")
+      .def_rw("retrace_dT", &rad::RetracerOptions::retrace_dT,
+              "Temperature change [K] that makes it trace again: one value for "
+              "every node with an active face, or a dict {node number: value}, "
+              "checked on the listed nodes only. Not negative; 0 traces again "
+              "on any change.")
+      .def_rw("write_back", &rad::RetracerOptions::write_back,
+              "Insert the couplings that are not stored in the model into it "
+              "after a solve. The retracer and the solver then need "
+              "initialize() again.")
+      .def_rw("existing", &rad::RetracerOptions::existing,
+              "What initialize() does with the radiative couplings that the "
+              "user or a file gave between nodes that the traces couple. During "
+              "a solve they always stay.");
+
+  nb::class_<rad::RetracerStatistics>(
+      m, "RetracerStatistics",
+      "What a RadiativeRetracer has done since its last initialize().")
+      .def_ro("initialize_traces", &rad::RetracerStatistics::initialize_traces,
+              "Traces made by initialize(): one per pattern state, plus the one "
+              "at the current temperatures.")
+      .def_ro("traces", &rad::RetracerStatistics::traces,
+              "Every trace since initialize(), its own included.")
+      .def_ro("pattern_couplings", &rad::RetracerStatistics::pattern_couplings,
+              "Radiative couplings in the model after initialize().")
+      .def_ro("existing", &rad::RetracerStatistics::existing,
+              "What initialize() did with the couplings of the user or a file.")
+      .def_ro("faces_without_node", &rad::RetracerStatistics::faces_without_node,
+              "Active faces without a node, whose optical properties are taken "
+              "at 273.15 K and whose couplings are dropped.")
+      .def_ro("overflow_couplings", &rad::RetracerStatistics::overflow_couplings,
+              "Of the last trace: couplings that are not stored in the model.")
+      .def_ro("overflow_share", &rad::RetracerStatistics::overflow_share,
+              "Of the last trace: their share of the sum of every coupling "
+              "[m^2/m^2].")
+      .def_ro("space_total", &rad::RetracerStatistics::space_total,
+              "Of the last trace, over the faces with a node: the couplings to "
+              "space [m^2].")
+      .def_ro("inactive_total", &rad::RetracerStatistics::inactive_total,
+              "The same for what inactive faces absorb [m^2], dropped from the "
+              "couplings.")
+      .def_ro("lost_total", &rad::RetracerStatistics::lost_total,
+              "The same for the Monte-Carlo residue [m^2], dropped from the "
+              "couplings.")
+      .def_ro("intra_node_total", &rad::RetracerStatistics::intra_node_total,
+              "The same for the couplings between two faces of one node [m^2].")
+      .def_ro("last_trace_time", &rad::RetracerStatistics::last_trace_time,
+              "Wall time of the last retrace [s]: properties, trace, read back, "
+              "reduction to nodes and write into the model.")
+      .def_ro("trace_time", &rad::RetracerStatistics::trace_time,
+              "Wall time of every retrace since initialize() [s], its own traces "
+              "not included.")
+      .def_ro("last_trace", &rad::RetracerStatistics::last_trace,
+              "The TraceStats of the last trace.");
+
+  nb::class_<rad::RadiativeRetracer, pycanha::solvers::Retracer>(
+      m, "RadiativeRetracer",
+      "IR radiative couplings that follow temperature-dependent "
+      "emissivities.\n\n"
+      "A face takes the optical properties of its material, with the IR "
+      "emissivity read from the material's table (see "
+      "OpticalMaterial.emissivity_ir_table) at the temperature of the face's "
+      "node. initialize() finds the pattern and writes the couplings; attached "
+      "to a solver (Solver.set_retracer) it traces again during the solve when "
+      "a node moved more than RetracerOptions.retrace_dT, and lets the solver "
+      "converge only on couplings traced at its temperatures. Call "
+      "initialize() before the solver's, and again when is_initialized() is "
+      "False.\n\n"
+      "It writes every radiative coupling of the model that neither the user "
+      "nor a file set. Theirs keep their value, unless "
+      "RetracerOptions.existing says otherwise. A formula or a callback runs "
+      "after the retracer and can write any of them. A coupling computed by "
+      "hand from a trace is the user's unless it is written with "
+      "source=Origin.RADIATIVE.\n\n"
+      "Only the IR band is traced: solar loads are not touched.",
+      nb::is_final())
+      .def(
+          "__init__",
+          [](rad::RadiativeRetracer* self, rad::Device& device,
+             const std::shared_ptr<gmm::GeometryModel>& geometry,
+             std::shared_ptr<pycanha::ThermalMathematicalModel> tmm, NodeNum space_node,
+             rad::RetracerOptions options) {
+            new (self) rad::RadiativeRetracer(device, geometry, std::move(tmm), space_node,
+                                              std::move(options));
+          },
+          "device"_a, "gmm"_a, "tmm"_a, "space_node"_a,
+          "options"_a = retracer_defaults, nb::keep_alive<1, 2>(),
+          nb::call_guard<pycanha::bindings::utils::LogDrainGuard>(),
+          "Read the geometry and build its scene on `device`.\n\n"
+          "The geometry is read here only. Later changes to it are not seen, "
+          "and nothing reports them: after a change of shape, position or "
+          "optical properties, make a new retracer. Raises ValueError for a "
+          "negative threshold or a geometry that is empty or that the scene "
+          "refuses.")
+      .def("initialize", &rad::RadiativeRetracer::initialize,
+           nb::call_guard<pycanha::bindings::utils::LogDrainGuard>(),
+           "Trace at the pattern states and at the current temperatures, "
+           "insert the node pairs they couple into the model and write the "
+           "couplings.\n\n"
+           "Raises ValueError when the space node or a node of an active face "
+           "is not in the model, a table is missing or extrapolates linearly, "
+           "an emissivity leaves [0, 1] or the IR properties of a material add "
+           "up to more than 1 at a point of its table, or a threshold names a "
+           "node that is not in the model.")
+      .def("is_initialized", &rad::RadiativeRetracer::is_initialized,
+           "Whether a solve can start without another initialize().\n\n"
+           "False before initialize(), after a solve that wrote couplings back, "
+           "and from the moment the model's nodes or stored radiative couplings "
+           "change, a parameter or a table is added, removed or resized, or the "
+           "values of an emissivity table the geometry uses change. New "
+           "temperatures and coupling values, formulas and conductive couplings "
+           "never make it False, nor does a change of the geometry, which is "
+           "not seen.")
+      .def_prop_ro("space_node", &rad::RadiativeRetracer::space_node,
+                   "Number of the node that stands for space.")
+      .def(
+          "options",
+          [](const rad::RadiativeRetracer& self) { return self.options(); },
+          "A copy of the options it was made with.")
+      .def(
+          "statistics",
+          [](const rad::RadiativeRetracer& self) { return self.statistics(); },
+          "A copy of what it has done since its last initialize().");
 
   // ---- CPU Gebhart services ----------------------------------------------
   // Both solves read the VF matrix in the form VfResult stores it: the upper

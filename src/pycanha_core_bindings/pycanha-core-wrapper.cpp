@@ -26,10 +26,12 @@
 #include "bindings/solvers/solvers.hpp"
 #include "bindings/thermaldata/thermaldata.hpp"
 #include "bindings/tmm/couplings.hpp"
+#include "bindings/tmm/existing.hpp"
 #include "bindings/tmm/nodes.hpp"
 #include "bindings/tmm/thermalmathematicalmodel.hpp"
 #include "bindings/tmm/thermalnetwork.hpp"
 #include "bindings/utils/logger.hpp"
+#include "bindings/utils/threads.hpp"
 #include "pycanha-core/config.hpp"
 #include "pycanha-core/utils/package_info.hpp"
 
@@ -92,7 +94,9 @@ NB_MODULE(pycanha_core, m) {
   mesh_ops_b(gmm_submodule);
   ops_b(gmm_submodule);
 
-  // Scene tree (base first, then concrete types).
+  // Scene tree (base first, then concrete types). CutSense is the type of
+  // default arguments of the cut group.
+  CutSense_b(gmm_submodule);
   Geometry_b(gmm_submodule);
   GeometryItem_b(gmm_submodule);
   GeometryGroup_b(gmm_submodule);
@@ -104,6 +108,7 @@ NB_MODULE(pycanha_core, m) {
 
   nb::module_ tmm_submodule =
       m.def_submodule("tmm", "Thermal Mathematical Model");
+  register_existing_data(tmm_submodule);
   register_nodes(tmm_submodule);
   register_couplings(tmm_submodule);
   register_thermalnetwork(tmm_submodule);
@@ -113,6 +118,7 @@ NB_MODULE(pycanha_core, m) {
   register_thermaldata_types(tmm_submodule);
   register_thermal_data(tmm_submodule);
 
+  register_tables(parameters_submodule);
   register_parameters(parameters_submodule);
   register_entities(parameters_submodule);
   register_formulas(parameters_submodule);
@@ -152,6 +158,8 @@ NB_MODULE(pycanha_core, m) {
   if (nb::hasattr(tmm_submodule, "DataModelAttribute")) {
     m.attr("DataModelAttribute") = tmm_submodule.attr("DataModelAttribute");
   }
+
+  register_threads(m);
 
   m.def("print_package_info", &print_package_info,
         "Print build and dependency information.");

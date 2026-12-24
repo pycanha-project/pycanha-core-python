@@ -4,6 +4,7 @@
 
 #include "bindings/solvers/registry.hpp"
 #include "bindings/solvers/report.hpp"
+#include "bindings/solvers/retracer.hpp"
 #include "bindings/solvers/settings.hpp"
 #include "bindings/solvers/solver.hpp"
 #include "bindings/solvers/types.hpp"
@@ -19,6 +20,7 @@ namespace pycanha::bindings::solvers {
 inline void register_solvers(nb::module_ &m) {
   register_settings(m);
   register_report(m);
+  register_retracer(m);
   register_solver_base(m);
 
   nb::module_ steady = m.def_submodule("steady", "Steady-state solvers");

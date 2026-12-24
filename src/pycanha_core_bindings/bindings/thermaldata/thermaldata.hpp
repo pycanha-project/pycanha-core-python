@@ -12,6 +12,7 @@
 #include <nanobind/stl/string_view.h>
 #include <nanobind/stl/vector.h>
 
+#include "bindings/tmm/bulk.hpp"
 #include "pycanha-core/globals.hpp"
 #include "pycanha-core/io/esatan.hpp"
 #include "pycanha-core/thermaldata/data_model.hpp"
@@ -67,6 +68,10 @@ inline void register_thermaldata_types(nb::module_ &m) {
              "Extrapolate linearly from the boundary slope.")
       .value("THROW", ExtrapolationMethod::Throw,
              "Raise an error if the query is out of range.")
+      .value("PERIODIC", ExtrapolationMethod::Periodic,
+             "The data repeats with the period x[-1] - x[0]. The table needs at "
+             "least two points, and its first and last values must be equal: "
+             "ValueError otherwise.")
       .export_values();
 
   // ── LookupTable1D ─────────────────────────────────────────────────────
@@ -109,7 +114,25 @@ inline void register_thermaldata_types(nb::module_ &m) {
                    &LookupTable1D::set_extrapolation_method,
                    "Extrapolation method used outside the data range.")
       .def("set_data", &LookupTable1D::set_data, "x"_a, "y"_a,
-           "Replace the x and y data arrays.");
+           "Replace the x and y data arrays.")
+      .def(
+          "assign_x",
+          [](LookupTable1D &self, const tmm::DoubleArray &x) {
+            self.assign_x(tmm::span_of(x));
+          },
+          "x"_a,
+          "Overwrite the x values in the existing storage. The size must not "
+          "change and x must be strictly increasing: ValueError otherwise, and "
+          "nothing is written.")
+      .def(
+          "assign_y",
+          [](LookupTable1D &self, const tmm::DoubleArray &y) {
+            self.assign_y(tmm::span_of(y));
+          },
+          "y"_a,
+          "Overwrite the y values in the existing storage. The size must not "
+          "change, and the first and last values of a PERIODIC table must be "
+          "equal: ValueError otherwise, and nothing is written.");
 
   // ── LookupTableVec1D ──────────────────────────────────────────────────
 

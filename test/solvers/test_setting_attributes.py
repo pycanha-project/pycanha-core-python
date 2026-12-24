@@ -24,6 +24,7 @@ GROUP_VIEWS = {
 OTHER_PROPERTIES = {
     "solver_type",
     "name",
+    "retracer",
     "converged",
     "uses_cholesky",
     "num_factorizations",

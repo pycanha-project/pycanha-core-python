@@ -10,9 +10,11 @@
 #include <cstdint>
 #include <memory>
 #include <span>
-#include <utility>
+#include <string>
+#include <vector>
 
 #include "bindings/utils/logger.hpp"
+#include "pycanha-core/gmm/cutting/cutter.hpp"
 #include "pycanha-core/gmm/scene/geometry.hpp"
 #include "pycanha-core/gmm/scene/geometry_group.hpp"
 #include "pycanha-core/gmm/scene/geometry_group_cutted.hpp"
@@ -112,29 +114,45 @@ inline void GeometryGroup_b(nb::module_& m) {
            "Remove a child; returns True if it was present.");
 }
 
+inline void CutSense_b(nb::module_& m) {
+  nb::enum_<CutSense>(m, "CutSense",
+                      "What a cutter keeps of the geometry it cuts.")
+      .value("KEEP_OUTSIDE", CutSense::KeepOutside,
+             "The part inside the cutter is removed: a hole.")
+      .value("KEEP_INSIDE", CutSense::KeepInside,
+             "The part outside is removed: only what the cutter encloses is "
+             "left.");
+}
+
 inline void GeometryGroupCutted_b(nb::module_& m) {
   nb::class_<GeometryGroupCutted, Geometry>(
       m, "GeometryGroupCutted",
-      "Boolean-subtract group: every item in the target subtree is cut by the "
-      "union of all cutters (each cutter must be a closed-solid "
-      "GeometryItem). Targets may be any Geometry, including another cut "
+      "Boolean-cut group: every item in the target subtree is cut by all the "
+      "cutters. Each cutter has a CutSense, and what is left of a target is "
+      "inside every KEEP_INSIDE cutter and outside every KEEP_OUTSIDE one, "
+      "whatever the order they were added in.\n\n"
+      "Each cutter must be a GeometryItem with a closed solid (see "
+      "is_closed_solid). Targets may be any Geometry, including another cut "
       "group -- a chain of cuts is resolved as ONE operation on the "
       "underlying primitive rather than as a cut of a cut, which is "
       "impossible: a cut result is a triangle soup with no primitive to "
       "classify against.")
       .def(nb::init<std::string, std::vector<std::shared_ptr<Geometry>>,
                     std::vector<std::shared_ptr<GeometryItem>>,
-                    CoordinateTransformation>(),
+                    CoordinateTransformation, const std::vector<CutSense>&>(),
            "name"_a, "targets"_a, "cutters"_a,
            "transform"_a = CoordinateTransformation(),
+           "cut_senses"_a = std::vector<CutSense>{},
            "Create a cut group from targets and cutters. A target may be "
-           "an item, a group or another cut group.")
-      .def(
-          "cut_with",
-          [](GeometryGroupCutted& self, std::shared_ptr<GeometryItem> cutter) {
-            self.cut_with(std::move(cutter));
-          },
-          "cutter"_a, "Add another cutter (must be a closed-solid GeometryItem).")
+           "an item, a group or another cut group. `cut_senses` gives the "
+           "sense of each cutter, in the same order; empty means KEEP_OUTSIDE "
+           "for all of them. Raises ValueError when its length is neither 0 "
+           "nor the number of cutters, and for a cutter cut_with() refuses.")
+      .def("cut_with", &GeometryGroupCutted::cut_with, "cutter"_a,
+           "sense"_a = CutSense::KeepOutside,
+           "Add another cutter, which keeps the given side of it. Raises "
+           "ValueError for a cutter that is already registered in a model or "
+           "in this group, or whose primitive is not a closed solid.")
       .def_prop_ro(
           "targets",
           [](const GeometryGroupCutted& self) {
@@ -153,11 +171,19 @@ inline void GeometryGroupCutted_b(nb::module_& m) {
             }
             return out;
           },
-          "The cutter geometry items.");
+          "The cutter geometry items.")
+      .def_prop_ro(
+          "cut_senses",
+          [](const GeometryGroupCutted& self) {
+            const auto senses = self.cut_senses();
+            return std::vector<CutSense>(senses.begin(), senses.end());
+          },
+          "The CutSense of each cutter, in the order of `cutters`.");
 }
 
 inline void is_closed_solid_b(nb::module_& m) {
   m.def("is_closed_solid", &is_closed_solid, "primitive"_a,
-        "Whether a primitive is a closed solid usable as a cutter: a Sphere, "
-        "Cylinder, Cone, Cube or TriangularPrism.");
+        "Whether a primitive is a closed solid usable as a cutter: a Cube, a "
+        "TriangularPrism with a volume, or a Sphere, Cylinder or Cone of a full "
+        "turn (the Sphere not truncated either).");
 }

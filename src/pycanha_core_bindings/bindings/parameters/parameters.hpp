@@ -3,7 +3,10 @@
 #include <cstdint>
 #include <memory>
 #include <optional>
+#include <stdexcept>
 #include <string>
+#include <string_view>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -17,6 +20,8 @@
 #include <nanobind/stl/variant.h>
 #include <nanobind/stl/vector.h>
 
+#include "bindings/parameters/callables.hpp"
+#include "bindings/tmm/bulk.hpp"
 #include "bindings/utils/value_eq.hpp"
 #include "pycanha-core/parameters/entity.hpp"
 #include "pycanha-core/parameters/formula.hpp"
@@ -24,6 +29,7 @@
 #include "pycanha-core/parameters/formulas.hpp"
 #include "pycanha-core/parameters/origin.hpp"
 #include "pycanha-core/parameters/parameters.hpp"
+#include "pycanha-core/parameters/table.hpp"
 #include "pycanha-core/tmm/thermalnetwork.hpp"
 
 namespace nb = nanobind;
@@ -35,6 +41,7 @@ namespace pycanha::bindings::parameters {
 // and nanobind converts a default to Python when the function is defined.
 inline void register_origin(nb::module_ &m) {
   using pycanha::Origin;
+  using pycanha::OriginRank;
 
   nb::enum_<Origin>(
       m, "Origin",
@@ -57,11 +64,93 @@ inline void register_origin(nb::module_ &m) {
              "radiative couplings.")
       .value("NONE", Origin::none,
              "Nobody: a node value no one has given, left at its default. "
-             "Anyone may write it.");
+             "Anyone may write it.")
+      .def("__str__", [](Origin origin) {
+        return std::string(pycanha::to_string(origin));
+      });
+
+  nb::enum_<OriginRank>(
+      m, "OriginRank",
+      "The three precedence ranks of an origin, lowest first. A value made by "
+      "a higher rank is never replaced by one made by a lower rank.",
+      nb::is_arithmetic())
+      .value("GENERATED", OriginRank::generated, "What pycanha computes.")
+      .value("FILE", OriginRank::file, "A model file.")
+      .value("USER", OriginRank::user, "What the user sets by hand.");
+
+  m.def("rank", &pycanha::rank, "origin"_a, "The precedence rank of an origin.");
+}
+
+inline void register_tables(nb::module_ &m) {
+  using pycanha::Table;
+  using pycanha::TableGeneration;
+  using pycanha::TableRange;
+
+  nb::enum_<TableGeneration>(m, "TableGeneration",
+                             "What Parameters.add_generated_table() did.")
+      .value("ADDED", TableGeneration::added, "The table is new.")
+      .value("OVERWRITTEN", TableGeneration::overwritten,
+             "A table of the same name, whose origin ranks the same or lower, "
+             "had its data replaced.")
+      .value("KEPT_USER", TableGeneration::kept_user,
+             "A table of the user with the same name stays; nothing was "
+             "written.")
+      .value("KEPT_FILE", TableGeneration::kept_file,
+             "A table of a file with the same name stays; nothing was written.");
+
+  nb::class_<TableRange>(
+      m, "TableRange",
+      "A table whose arguments went outside its x range: when it happened "
+      "first and how far the arguments went.")
+      .def_ro("table", &TableRange::table, "The table's name.")
+      .def_ro("first_time", &TableRange::first_time,
+              "Model time of the first query outside the range [s]; NaN when "
+              "the parameters have no \"time\".")
+      .def_ro("first_argument", &TableRange::first_argument,
+              "Argument of that query.")
+      .def_ro("min_argument", &TableRange::min_argument,
+              "Smallest argument outside the range.")
+      .def_ro("max_argument", &TableRange::max_argument,
+              "Largest argument outside the range.")
+      .def_ro("x_min", &TableRange::x_min, "First x of the table.")
+      .def_ro("x_max", &TableRange::x_max, "Last x of the table.")
+      .def("__repr__", [](const TableRange &range) {
+        return "<TableRange " + range.table + ">";
+      });
+
+  nb::class_<Table>(
+      m, "Table",
+      "A named 1-D table of a Parameters store, which formulas call as "
+      "name(argument), as it was when it was read.\n\n"
+      "A table may also be evaluated at a parameter, usually \"time\": its "
+      "value there is published as a parameter with the table's name.")
+      .def_prop_ro("name", [](const Table &self) { return self.name(); },
+                   "The table's name.")
+      .def_prop_ro(
+          "lookup_table",
+          [](const Table &self) -> const pycanha::LookupTable1D & {
+            return self.lookup_table();
+          },
+          nb::rv_policy::reference_internal, "The data and its methods.")
+      .def_prop_ro("origin", &Table::origin, "Who wrote the table.")
+      .def_prop_ro("evaluated_at",
+                   [](const Table &self) { return self.evaluated_at(); },
+                   "The parameter the table is evaluated at; empty for a table "
+                   "that is only called from formulas.")
+      .def("evaluate", &Table::evaluate, "argument"_a,
+           "The value at an argument.")
+      .def("slope", &Table::slope, "argument"_a,
+           "The derivative at an argument: the slope of the segment with "
+           "linear interpolation, zero for the stepped methods and beyond the "
+           "ends of a CONSTANT extrapolation. At a point of the table it is "
+           "the slope of the segment above it.");
 }
 
 inline void register_parameters(nb::module_ &m) {
+  using pycanha::LookupTable1D;
+  using pycanha::Origin;
   using pycanha::Parameters;
+  using pycanha::Table;
 
   auto to_thermal_value = [](const nb::object &value) {
     if (nb::isinstance<bool>(value)) {
@@ -146,7 +235,69 @@ inline void register_parameters(nb::module_ &m) {
             }
             return result;
           },
-          "Dictionary of all parameter name-value pairs.");
+          "Dictionary of all parameter name-value pairs.")
+      // ── Tables ──────────────────────────────────────────────────────
+      .def("add_table", &Parameters::add_table, "name"_a, "lookup_table"_a,
+           "evaluated_at"_a = "",
+           "Add a table, which formulas then call as name(argument).\n\n"
+           "Tables share the name space of the parameters, whatever the case. "
+           "A name cannot be an entity token (T, C, QS, QA, QE, QI, QR, GL, "
+           "GR), \"time\", or a function or constant of the expressions. With "
+           "evaluated_at (a parameter, usually \"time\"), the table is looked "
+           "up at that parameter every time the formulas are applied and its "
+           "value is published as a parameter with the table's name.\n\n"
+           "Raises ValueError for a refused name or argument and RuntimeError "
+           "during a solve.")
+      .def("add_generated_table", &Parameters::add_generated_table, "origin"_a,
+           "name"_a, "lookup_table"_a, "evaluated_at"_a = "",
+           "Add a table as a generator (any origin but USER and NONE).\n\n"
+           "A table of the same name whose origin ranks higher (user over file "
+           "over generated) stays, with a WARN; one that ranks the same or "
+           "lower has its data and origin replaced.")
+      .def("remove_table", &Parameters::remove_table, "name"_a,
+           "Remove a table. False when there is none. The formulas that call "
+           "it are listed by the next validation.")
+      .def("has_table", &Parameters::has_table, "name"_a,
+           "Whether there is a table with this name.")
+      .def(
+          "find_table",
+          [](const Parameters &self, const std::string &name) -> std::optional<Table> {
+            const Table *table = self.find_table(name);
+            return table == nullptr ? std::nullopt : std::optional<Table>(*table);
+          },
+          "name"_a, "A copy of a table, or None when there is none.")
+      .def(
+          "table", [](const Parameters &self, const std::string &name) { return self.table(name); },
+          "name"_a, "A copy of a table. Raises IndexError when there is none.")
+      .def("table_names", &Parameters::table_names, "Names of the tables.")
+      .def(
+          "set_table_values",
+          [](Parameters &self, const std::string &name,
+             const tmm::DoubleArray &values) {
+            self.set_table_values(name, tmm::span_of(values));
+          },
+          "name"_a, "values"_a,
+          "Overwrite the y values of a table in place.\n\n"
+          "The size must not change, and the first and last values of a "
+          "PERIODIC table must be equal: ValueError otherwise, and nothing is "
+          "written. It is a change of values, not of structure, so a callback "
+          "may call it during a solve.")
+      .def(
+          "set_table_x",
+          [](Parameters &self, const std::string &name, const tmm::DoubleArray &x) {
+            self.set_table_x(name, tmm::span_of(x));
+          },
+          "name"_a, "x"_a,
+          "Overwrite the x values of a table in place. The size must not "
+          "change and x must be strictly increasing. See set_table_values.")
+      .def("update_evaluated_tables", &Parameters::update_evaluated_tables,
+           "Look up every table evaluated at a parameter and publish its "
+           "value, as applying the formulas does.")
+      .def("table_ranges", &Parameters::table_ranges,
+           "The tables queried outside their range since the last reset, by "
+           "name. A solve resets them at its start and logs them at its end.")
+      .def("reset_table_ranges", &Parameters::reset_table_ranges,
+           "Forget the queries outside the range of the tables.");
 }
 
 inline void register_entities(nb::module_ &m) {
@@ -177,6 +328,8 @@ inline void register_entities(nb::module_ &m) {
       "Entity.from_string to create instances.");
   utils::def_value_eq<Entity>(entity);
   entity
+      // Equal entities hash equal, so they work as dictionary keys.
+      .def("__hash__", [](const Entity &self) { return Entity::Hash{}(self); })
       // ── Static factory methods ──────────────────────────────────────
       .def_static("make",
                   nb::overload_cast<ThermalNetwork &, EntityType, NodeNum, NodeNum>(
@@ -312,13 +465,73 @@ entity_list(const std::vector<pycanha::Entity> &entities, nb::handle owner) {
   return list;
 }
 
+// {name: [entity, ...]} of a FormulaDependencies.
+inline nb::typed<nb::dict, nb::str, nb::typed<nb::list, pycanha::Entity>>
+entities_by_name(
+    const std::unordered_map<std::string, std::vector<pycanha::Entity>> &targets,
+    nb::handle owner) {
+  nb::typed<nb::dict, nb::str, nb::typed<nb::list, pycanha::Entity>> result;
+  for (const auto &[name, entities] : targets) {
+    result[nb::cast(name)] = entity_list(entities, owner);
+  }
+  return result;
+}
+
+// Keeps the data of an array alive as long as `object`: a template slot
+// refers to it.
+template <typename Array> void keep_array(nb::handle object, const Array &array) {
+  nb::keep_alive_cb(object, new Array(array), [](void *kept) noexcept {
+    delete static_cast<Array *>(kept);
+  });
+}
+
+// Walks a collection one formula at a time. The core's iterator is a position
+// in the collection's list, so it is only used while that list is the one it
+// was made for.
+class FormulaIterator {
+public:
+  explicit FormulaIterator(const pycanha::Formulas &formulas)
+      : _formulas(&formulas), _current(formulas.formulas().begin()),
+        _end(formulas.formulas().end()), _version(formulas.structure_version()) {}
+
+  std::shared_ptr<pycanha::Formula> next() {
+    // The end moves when the collection drops the places of removed formulas,
+    // which is no change of the formulas and keeps the version.
+    if ((_formulas->structure_version() != _version) ||
+        !(_formulas->formulas().end() == _end)) {
+      throw std::runtime_error("The formulas changed during the iteration");
+    }
+    if (_current == _end) {
+      throw nb::stop_iteration();
+    }
+    auto formula = *_current;
+    ++_current;
+    return formula;
+  }
+
+private:
+  const pycanha::Formulas *_formulas;
+  pycanha::Formulas::Range::Iterator _current;
+  pycanha::Formulas::Range::Iterator _end;
+  std::uint64_t _version;
+};
+
 inline void register_formulas(nb::module_ &m) {
+  using pycanha::CallableFormula;
   using pycanha::DerivativeParameterRegistry;
   using pycanha::Entity;
   using pycanha::ExpressionFormula;
+  using pycanha::FailedFormula;
   using pycanha::Formula;
+  using pycanha::FormulaDependencies;
   using pycanha::FormulaKind;
   using pycanha::Formulas;
+  using pycanha::FormulaTemplate;
+  using pycanha::GeneratedFormula;
+  using pycanha::GenerationReport;
+  using pycanha::NodeSlot;
+  using pycanha::NumberSlot;
+  using pycanha::Origin;
   using pycanha::Parameters;
   using pycanha::ThermalNetwork;
 
@@ -433,6 +646,184 @@ inline void register_formulas(nb::module_ &m) {
           "expression", [](const ExpressionFormula &self) { return self.expression(); },
           "The expression, printed from the formula's numbers and node numbers.");
 
+  nb::class_<CallableFormula, Formula>(
+      m, "CallableFormula",
+      "Runs a function of no arguments and writes the value it returns to the "
+      "target.\n\n"
+      "It runs every time the formulas are applied, at its position in the "
+      "insertion order. What it reads cannot be known, so it counts as reading "
+      "every entity: it lists no dependencies, has no derivatives, and every "
+      "formula after it may depend on its result. An exception it raises "
+      "reaches the caller of apply_formulas() or solve().")
+      .def(
+          "__init__",
+          [](CallableFormula *self, const Entity &entity, nb::callable function) {
+            new (self) CallableFormula(
+                entity, FunctionCall{std::make_shared<StoredFunction>(std::move(function))});
+          },
+          "entity"_a, "function"_a.sig("collections.abc.Callable[[], float]"),
+          nb::keep_alive<1, 2>(), "A formula that runs a function for the entity.")
+      .def_prop_ro(
+          "function",
+          [](const CallableFormula &self) {
+            return nb::borrow(function_call_of(self)->stored->get());
+          },
+          "The function.");
+
+  nb::class_<GeneratedFormula>(m, "GeneratedFormula",
+                               "One formula a generator writes.")
+      .def(
+          "__init__",
+          [](GeneratedFormula *self, const Entity &target, std::string expression) {
+            new (self) GeneratedFormula{.target = target,
+                                        .expression = std::move(expression)};
+          },
+          "target"_a, "expression"_a, nb::keep_alive<1, 2>(),
+          "An expression for a target entity.")
+      .def_prop_ro(
+          "target", [](const GeneratedFormula &self) { return self.target; },
+          nb::keep_alive<0, 1>(), "The target.")
+      .def_ro("expression", &GeneratedFormula::expression, "The expression.");
+
+  nb::class_<FormulaTemplate>(
+      m, "FormulaTemplate",
+      "A formula written once for many formulas, with named slots.\n\n"
+      "{a} inside an entity (T{a}, GL({a},{b})) takes a node number, {g} on its "
+      "own a number: target \"GL({a},{b})\", expression \"{g} * k_al((T{a} + "
+      "T{b}) / 2)\". The target must be one entity.")
+      .def(
+          "__init__",
+          [](FormulaTemplate *self, std::string target, std::string expression) {
+            new (self) FormulaTemplate{.target = std::move(target),
+                                       .expression = std::move(expression)};
+          },
+          "target"_a, "expression"_a, "A template from its two texts.")
+      .def_rw("target", &FormulaTemplate::target, "The target, with node slots.")
+      .def_rw("expression", &FormulaTemplate::expression,
+              "The expression, with node and number slots.");
+
+  nb::class_<NodeSlot>(
+      m, "NodeSlot",
+      "The node numbers of a slot of a FormulaTemplate, one per formula. An "
+      "int64 array is read in place when the formulas are added, and kept "
+      "alive until then.")
+      .def(
+          "__init__",
+          [](nb::pointer_and_handle<NodeSlot> self, std::string name,
+             const tmm::InArray<NodeNum> &values) {
+            new (self.p) NodeSlot{.name = std::move(name),
+                                  .values = tmm::span_of(values)};
+            keep_array(self.h, values);
+          },
+          "name"_a, "values"_a, "The values of the slot `name`.")
+      .def_ro("name", &NodeSlot::name, "The slot's name in the template.")
+      .def_prop_ro(
+          "values",
+          [](NodeSlot &self) { return tmm::view_of(self.values, nb::find(self)); },
+          "The node numbers, as a read-only view.");
+
+  nb::class_<NumberSlot>(
+      m, "NumberSlot",
+      "The numbers of a slot of a FormulaTemplate, one per formula. A float64 "
+      "array is read in place when the formulas are added, and kept alive "
+      "until then.")
+      .def(
+          "__init__",
+          [](nb::pointer_and_handle<NumberSlot> self, std::string name,
+             const tmm::DoubleArray &values) {
+            new (self.p) NumberSlot{.name = std::move(name),
+                                    .values = tmm::span_of(values)};
+            keep_array(self.h, values);
+          },
+          "name"_a, "values"_a, "The values of the slot `name`.")
+      .def_ro("name", &NumberSlot::name, "The slot's name in the template.")
+      .def_prop_ro(
+          "values",
+          [](NumberSlot &self) { return tmm::view_of(self.values, nb::find(self)); },
+          "The numbers, as a read-only view.");
+
+  nb::class_<FailedFormula>(m, "FailedFormula",
+                            "A generated formula that was not added, and why.")
+      .def_prop_ro(
+          "target", [](const FailedFormula &self) { return self.target; },
+          nb::keep_alive<0, 1>(), "The target.")
+      .def_ro("message", &FailedFormula::message, "Why it was refused.")
+      .def("__repr__", [](const FailedFormula &failed) {
+        return "<FailedFormula " + failed.target.string_representation() + ": " +
+               failed.message + ">";
+      });
+
+  nb::class_<GenerationReport>(
+      m, "GenerationReport",
+      "What Formulas.add_generated_formulas() did with each formula it was "
+      "given.")
+      .def_ro("added", &GenerationReport::added,
+              "Added where the target had no formula.")
+      .def_ro("replaced", &GenerationReport::replaced,
+              "Added in place of a formula on the same target whose origin "
+              "ranks the same or lower, which was removed.")
+      .def_ro("kept_formula", &GenerationReport::kept_formula,
+              "Not added: the target already had a formula whose origin ranks "
+              "higher, which stays.")
+      .def_ro("kept_value", &GenerationReport::kept_value,
+              "Not added: the target is a coupling whose value was made by an "
+              "origin that ranks higher, which stays.")
+      .def_prop_ro(
+          "failed",
+          [](nb::handle_t<GenerationReport> self) {
+            nb::typed<nb::list, FailedFormula> failed;
+            for (const FailedFormula &formula :
+                 nb::cast<const GenerationReport &>(self).failed) {
+              failed.append(attached(nb::cast(formula), self));
+            }
+            return failed;
+          },
+          "Not added: the expression was refused or reads an entity that does "
+          "not exist. A formula already on the target stays.")
+      .def("__repr__", [](const GenerationReport &report) {
+        return "<GenerationReport added=" + std::to_string(report.added) +
+               " replaced=" + std::to_string(report.replaced) +
+               " kept_formula=" + std::to_string(report.kept_formula) +
+               " kept_value=" + std::to_string(report.kept_value) +
+               " failed=" + std::to_string(report.failed.size()) + ">";
+      });
+
+  nb::class_<FormulaDependencies>(
+      m, "FormulaDependencies",
+      "The targets of the formulas grouped by what they read. Each list keeps "
+      "the insertion order and names a target once.")
+      .def_prop_ro(
+          "parameters",
+          [](nb::handle_t<FormulaDependencies> self) {
+            return entities_by_name(
+                nb::cast<const FormulaDependencies &>(self).parameters, self);
+          },
+          "By the name of the parameter they read.")
+      .def_prop_ro(
+          "entities",
+          [](nb::handle_t<FormulaDependencies> self) {
+            nb::typed<nb::dict, Entity, nb::typed<nb::list, Entity>> targets;
+            for (const auto &[entity, readers] :
+                 nb::cast<const FormulaDependencies &>(self).entities) {
+              targets[attached(nb::cast(entity), self)] = entity_list(readers, self);
+            }
+            return targets;
+          },
+          "By the entity they read.")
+      .def_prop_ro(
+          "tables",
+          [](nb::handle_t<FormulaDependencies> self) {
+            return entities_by_name(nb::cast<const FormulaDependencies &>(self).tables,
+                                    self);
+          },
+          "By the name of the table they call, as written in the formulas.");
+
+  nb::class_<FormulaIterator>(m, "FormulaIterator",
+                              "Iterator over the formulas of a collection.")
+      .def("__iter__", [](nb::handle self) { return self; },
+           nb::sig("def __iter__(self) -> FormulaIterator"))
+      .def("__next__", &FormulaIterator::next, nb::keep_alive<0, 1>());
+
   nb::class_<Formulas>(
       m, "Formulas",
       "The formulas of a model, in insertion order.\n\n"
@@ -455,7 +846,7 @@ inline void register_formulas(nb::module_ &m) {
       .def_prop_ro("parameters", &Formulas::parameters,
                    "The associated parameters, or None.")
       .def("create_formula", &Formulas::create_formula, "entity"_a,
-           "formula_string"_a, nb::keep_alive<0, 1>(),
+           "formula_string"_a, nb::keep_alive<0, 1>(), nb::keep_alive<0, 2>(),
            "Parse the expression and build its formula, without adding it.")
       .def("add_formula",
            nb::overload_cast<const Entity &, double>(&Formulas::add_formula),
@@ -476,10 +867,117 @@ inline void register_formulas(nb::module_ &m) {
                &Formulas::add_formula),
            "entity"_a, "formula_string"_a,
            "Add an expression for a target given as text (\"GL(1,2)\").")
-      .def("add_formula",
-           nb::overload_cast<const Formula &>(&Formulas::add_formula), "formula"_a,
-           "Add a copy of a formula. Whatever its origin, the copy is a user "
-           "formula.")
+      .def(
+          "add_formula",
+          [](Formulas &self, const Formula &formula) {
+            self.add_formula(formula);
+            if (const auto *callable = dynamic_cast<const CallableFormula *>(&formula)) {
+              HeldFunctions::instance().add(self, function_call_of(*callable)->stored);
+            }
+          },
+          "formula"_a,
+          "Add a copy of a formula. Whatever its origin, the copy is a user "
+          "formula.")
+      .def(
+          "add_callable_formula",
+          [](Formulas &self, const Entity &entity, nb::callable function) {
+            auto stored = std::make_shared<StoredFunction>(std::move(function));
+            self.add_callable_formula(entity, FunctionCall{stored});
+            HeldFunctions::instance().add(self, stored);
+          },
+          "entity"_a, "function"_a.sig("collections.abc.Callable[[], float]"),
+          "Add a formula that runs a function of no arguments at its position "
+          "in the insertion order and writes the value it returns to the "
+          "target. See CallableFormula.")
+      .def(
+          "add_callable_formula",
+          [](Formulas &self, std::string_view entity, nb::callable function) {
+            auto stored = std::make_shared<StoredFunction>(std::move(function));
+            self.add_callable_formula(entity, FunctionCall{stored});
+            HeldFunctions::instance().add(self, stored);
+          },
+          "entity"_a, "function"_a.sig("collections.abc.Callable[[], float]"),
+          "Add a formula that runs a function, for a target given as text.")
+      .def(
+          "add_formulas",
+          [](Formulas &self, const FormulaTemplate &shape,
+             const std::vector<NodeSlot> &nodes,
+             const std::vector<NumberSlot> &numbers) {
+            self.add_formulas(shape, nodes, numbers);
+          },
+          "shape"_a, "nodes"_a = std::vector<NodeSlot>{},
+          "numbers"_a = std::vector<NumberSlot>{},
+          "Add one formula per slot value, all of the template's shape: the way "
+          "to add many formulas that differ only in their nodes and numbers.\n\n"
+          "Every formula is checked first. ValueError, and nothing is added, "
+          "when a target already has a formula or appears twice, an entity read "
+          "does not exist, a slot has no values or is not in the template, or "
+          "the slots differ in length.")
+      .def(
+          "add_generated_formulas",
+          [](Formulas &self, Origin origin,
+             const std::vector<GeneratedFormula> &formulas) {
+            return self.add_generated_formulas(origin, formulas);
+          },
+          "origin"_a, "formulas"_a, nb::keep_alive<0, 1>(),
+          "Add the formulas a generator writes, in order, with its origin (any "
+          "but USER and NONE, which raise ValueError).\n\n"
+          "Origins rank user over file over generated. A target whose formula, "
+          "or whose value when it is a coupling, ranks higher keeps it and the "
+          "new formula is dropped. Otherwise a formula already on the target is "
+          "removed and the new one goes to the end of the list. A formula that "
+          "is refused is skipped and reported. One WARN per call sums up the "
+          "collisions and failures.")
+      .def(
+          "add_generated_formulas",
+          [](Formulas &self, Origin origin, const FormulaTemplate &shape,
+             const std::vector<NodeSlot> &nodes,
+             const std::vector<NumberSlot> &numbers) {
+            return self.add_generated_formulas(origin, shape, nodes, numbers);
+          },
+          "origin"_a, "shape"_a, "nodes"_a = std::vector<NodeSlot>{},
+          "numbers"_a = std::vector<NumberSlot>{}, nb::keep_alive<0, 1>(),
+          "The same, for one formula per slot value of a template. A malformed "
+          "call (see add_formulas) raises ValueError and adds nothing.")
+      .def("remove_formulas", &Formulas::remove_formulas, "origin"_a,
+           "Remove every formula of an origin and return how many. A generator "
+           "calls it before writing its formulas again.")
+      .def("move_formula",
+           nb::overload_cast<const Entity &, const Entity &>(&Formulas::move_formula),
+           "target"_a, "before"_a,
+           "Move the formula of `target` to just before the formula of "
+           "`before` in the insertion order. False, and nothing moves, when "
+           "either has no formula. A solver needs initialize() again.")
+      .def("move_formula",
+           nb::overload_cast<std::string_view, std::string_view>(
+               &Formulas::move_formula),
+           "target"_a, "before"_a, "The same for targets given as text.")
+      .def("move_formula_to_end",
+           nb::overload_cast<const Entity &>(&Formulas::move_formula_to_end),
+           "target"_a,
+           "Move the formula of `target` to the end of the insertion order. "
+           "False when it has none. A solver needs initialize() again.")
+      .def("move_formula_to_end",
+           nb::overload_cast<std::string_view>(&Formulas::move_formula_to_end),
+           "target"_a, "The same for a target given as text.")
+      .def("contains",
+           nb::overload_cast<const Entity &>(&Formulas::contains, nb::const_),
+           "entity"_a, "Whether an entity is the target of a formula.")
+      .def("contains",
+           nb::overload_cast<std::string_view>(&Formulas::contains, nb::const_),
+           "entity"_a, "Whether an entity given as text is the target of a formula.")
+      .def("__contains__",
+           nb::overload_cast<const Entity &>(&Formulas::contains, nb::const_),
+           "entity"_a)
+      .def("__contains__",
+           nb::overload_cast<std::string_view>(&Formulas::contains, nb::const_),
+           "entity"_a)
+      .def("find", nb::overload_cast<const Entity &>(&Formulas::find, nb::const_),
+           "entity"_a, nb::keep_alive<0, 1>(),
+           "The formula whose target is `entity`, built for this call, or None.")
+      .def("find", nb::overload_cast<std::string_view>(&Formulas::find, nb::const_),
+           "entity"_a, nb::keep_alive<0, 1>(),
+           "The formula of a target given as text, or None.")
       .def("remove_formula",
            nb::overload_cast<const Entity &>(&Formulas::remove_formula),
            "entity"_a, "Remove the formula of a target. False when it has none.")
@@ -497,9 +995,11 @@ inline void register_formulas(nb::module_ &m) {
            "changing the nodes or the stored couplings, or adding a formula "
            "whose target or inputs do not exist makes it stale.")
       .def("apply_formulas", &Formulas::apply_formulas,
-           "Evaluate the formulas and write their targets, compiling them "
-           "first when they changed. Inside a solve nothing compiles: a stale "
-           "program raises ModelChangedError.")
+           "Publish the tables evaluated at a parameter; then, while `active`, "
+           "evaluate the formulas and write their targets, compiling them "
+           "first when they changed.\n\n"
+           "Inside a solve nothing compiles: a stale program raises "
+           "ModelChangedError.")
       .def("calculate_derivatives", &Formulas::calculate_derivatives,
            "Build the derivatives of every formula that reads only parameters, "
            "so that one without derivatives is reported now.")
@@ -525,7 +1025,25 @@ inline void register_formulas(nb::module_ &m) {
           },
           nb::rv_policy::reference_internal,
           "Ordered registry of derivative-parameter names.")
+      .def_rw("active", &Formulas::active,
+              "Turns the formulas on or off. While it is False, "
+              "apply_formulas() only publishes the tables evaluated at a "
+              "parameter. It may change at any time, also in a callback during "
+              "a solve.")
+      .def("structure_version", &Formulas::structure_version,
+           "Changes whenever a formula is added, removed (also by a value of a "
+           "higher rank written on its target) or moved. Compiling and "
+           "evaluating the formulas, and new values, leave it unchanged.")
+      .def("dependencies", &Formulas::dependencies, nb::keep_alive<0, 1>(),
+           "The targets of the formulas grouped by the parameters, entities and "
+           "tables they read, built for this call.")
       .def("__len__", &Formulas::size)
+      .def(
+          "__iter__",
+          [](const Formulas &self) { return FormulaIterator(self); },
+          nb::keep_alive<0, 1>(),
+          "Iterate over the formulas in insertion order, building each one as "
+          "it is reached. RuntimeError when the formulas change in between.")
       .def_prop_ro(
           "formulas",
           [](nb::handle_t<Formulas> self) {

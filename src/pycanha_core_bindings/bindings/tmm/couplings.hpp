@@ -118,6 +118,11 @@ inline void CouplingMatrices_b(nb::module_ &m) {
            "Return a copy of the diffusive-boundary coupling matrix.")
       .def("sparse_bb_copy", &CouplingMatrices::sparse_bb_copy,
            "Return a copy of the boundary-boundary coupling matrix.")
+      .def("compress", &CouplingMatrices::compress,
+           "Put the three blocks in compressed storage, as a solver's "
+           "initialize() does. It moves the stored values, so a value address "
+           "taken before is lost; one taken after it stays valid until a "
+           "coupling is inserted or removed.")
       .def_prop_ro("num_diff_diff_couplings",
                    &CouplingMatrices::get_num_diff_diff_couplings,
                    "Number of non-zero diffusive-diffusive couplings.")

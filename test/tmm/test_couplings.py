@@ -166,3 +166,18 @@ class TestCouplingMatrices:
 
         cm.set_conductor_value_from_idx(idx1, idx2, 12.0)
         assert cm.get_conductor_value_from_idx(idx1, idx2) == pytest.approx(12.0)
+
+
+def test_an_address_taken_after_compress_stays():
+    nodes = Nodes()
+    for number in (1, 2, 3):
+        nodes.add_node(Node(number))
+    couplings = Couplings(nodes)
+    couplings.add_coupling(1, 3, 2.0)
+    couplings.add_coupling(1, 2, 5.0)
+    couplings.get_coupling_matrices().compress()
+    address = couplings.get_coupling_value_address(1, 3)
+    couplings.set_coupling_value(1, 2, 7.0)
+    couplings.get_coupling_matrices().compress()
+    assert couplings.get_coupling_value_address(1, 3) == address
+    assert couplings.get_coupling_value(1, 3) == 2.0

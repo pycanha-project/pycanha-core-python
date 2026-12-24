@@ -14,6 +14,7 @@
 #include <nanobind/stl/string_view.h>
 #include <nanobind/stl/vector.h>
 
+#include "bindings/parameters/callables.hpp"
 #include "bindings/tmm/bulk.hpp"
 #include "bindings/utils/logger.hpp"
 #include "pycanha-core/conduction/options.hpp"
@@ -86,54 +87,54 @@ inline void register_entities_helper(nb::module_ &m) {
       .def("attribute",
            nb::overload_cast<std::string_view, NodeNum>(
                &EntitiesHelper::attribute, nb::const_),
-           "token"_a, "node_num"_a,
+           "token"_a, "node_num"_a, nb::keep_alive<0, 1>(),
            "Create an entity from an attribute token and node number.")
       .def("temperature",
            nb::overload_cast<NodeNum>(&EntitiesHelper::temperature, nb::const_),
-           "node_num"_a,
+           "node_num"_a, nb::keep_alive<0, 1>(),
            "Create a temperature entity for a node.")
       .def("capacity",
            nb::overload_cast<NodeNum>(&EntitiesHelper::capacity, nb::const_),
-           "node_num"_a,
+           "node_num"_a, nb::keep_alive<0, 1>(),
            "Create a thermal-capacity entity for a node.")
       .def("solar_heat",
            nb::overload_cast<NodeNum>(&EntitiesHelper::solar_heat, nb::const_),
-           "node_num"_a,
+           "node_num"_a, nb::keep_alive<0, 1>(),
            "Create a solar-heat entity for a node.")
       .def("albedo_heat",
            nb::overload_cast<NodeNum>(&EntitiesHelper::albedo_heat, nb::const_),
-           "node_num"_a,
+           "node_num"_a, nb::keep_alive<0, 1>(),
            "Create an albedo-heat entity for a node.")
       .def("earth_ir",
            nb::overload_cast<NodeNum>(&EntitiesHelper::earth_ir, nb::const_),
-           "node_num"_a,
+           "node_num"_a, nb::keep_alive<0, 1>(),
            "Create an Earth-IR entity for a node.")
       .def("internal_heat",
            nb::overload_cast<NodeNum>(&EntitiesHelper::internal_heat, nb::const_),
-           "node_num"_a,
+           "node_num"_a, nb::keep_alive<0, 1>(),
            "Create an internal-heat entity for a node.")
       .def("other_heat",
            nb::overload_cast<NodeNum>(&EntitiesHelper::other_heat, nb::const_),
-           "node_num"_a,
+           "node_num"_a, nb::keep_alive<0, 1>(),
            "Create an other-heat entity for a node.")
       .def("conductive_coupling",
            nb::overload_cast<NodeNum, NodeNum>(
                &EntitiesHelper::conductive_coupling, nb::const_),
-           "node_num_1"_a, "node_num_2"_a,
+           "node_num_1"_a, "node_num_2"_a, nb::keep_alive<0, 1>(),
            "Create a conductive-coupling entity.")
       .def("radiative_coupling",
            nb::overload_cast<NodeNum, NodeNum>(
                &EntitiesHelper::radiative_coupling, nb::const_),
-           "node_num_1"_a, "node_num_2"_a,
+           "node_num_1"_a, "node_num_2"_a, nb::keep_alive<0, 1>(),
            "Create a radiative-coupling entity.");
 }
 
 // ThermalMathematicalModel stores Python callables inside C++ std::function
-// members, holding strong references that Python's cyclic garbage collector
-// cannot see. A callback that (directly or through other objects) refers back
-// to the model creates an uncollectable cycle, so the model and everything it
-// pins would stay alive until interpreter shutdown, where nanobind reports
-// them as leaked. These GC hooks expose (tp_traverse) and release (tp_clear)
+// members and in its callable formulas, holding strong references that
+// Python's cyclic garbage collector cannot see. One that (directly or through
+// other objects) refers back to the model creates an uncollectable cycle, so
+// the model and everything it pins would stay alive until interpreter
+// shutdown, where nanobind reports them as leaked. These GC hooks expose (tp_traverse) and release (tp_clear)
 // those hidden references so such cycles are collected normally.
 inline int tmm_tp_traverse(PyObject *self, visitproc visit, void *arg) {
   Py_VISIT(Py_TYPE(self));
@@ -150,7 +151,7 @@ inline int tmm_tp_traverse(PyObject *self, visitproc visit, void *arg) {
       Py_VISIT(wrapper->f);
     }
   }
-  return 0;
+  return parameters::visit_functions(model->formulas(), visit, arg);
 }
 
 inline int tmm_tp_clear(PyObject *self) {
@@ -161,12 +162,47 @@ inline int tmm_tp_clear(PyObject *self) {
   model->python_extern_callback_solver_loop = []() {};
   model->python_extern_callback_transient_time_change = []() {};
   model->python_extern_callback_transient_after_timestep = []() {};
+  parameters::clear_functions(model->formulas());
   return 0;
 }
 
 inline PyType_Slot tmm_gc_slots[] = {
     {Py_tp_traverse, reinterpret_cast<void *>(tmm_tp_traverse)},
     {Py_tp_clear, reinterpret_cast<void *>(tmm_tp_clear)},
+    {0, nullptr}};
+
+// A ThermalModel owns its thermal mathematical model in C++. The Python object
+// of that model shows the functions above to the garbage collector; while
+// there is none, the ThermalModel does it for the callable formulas. Exactly
+// one of the two does, because each reference must be counted once.
+inline bool shows_formula_functions(pycanha::ThermalModel &model) {
+  return !nb::find(model.tmm()).is_valid();
+}
+
+inline int thermal_model_tp_traverse(PyObject *self, visitproc visit, void *arg) {
+  Py_VISIT(Py_TYPE(self));
+  if (!nb::inst_ready(self)) {
+    return 0;
+  }
+  auto *model = nb::inst_ptr<pycanha::ThermalModel>(self);
+  return shows_formula_functions(*model)
+             ? parameters::visit_functions(model->formulas(), visit, arg)
+             : 0;
+}
+
+inline int thermal_model_tp_clear(PyObject *self) {
+  if (nb::inst_ready(self)) {
+    auto *model = nb::inst_ptr<pycanha::ThermalModel>(self);
+    if (shows_formula_functions(*model)) {
+      parameters::clear_functions(model->formulas());
+    }
+  }
+  return 0;
+}
+
+inline PyType_Slot thermal_model_gc_slots[] = {
+    {Py_tp_traverse, reinterpret_cast<void *>(thermal_model_tp_traverse)},
+    {Py_tp_clear, reinterpret_cast<void *>(thermal_model_tp_clear)},
     {0, nullptr}};
 
 inline void register_thermal_model(nb::module_ &m) {
@@ -183,7 +219,8 @@ inline void register_thermal_model(nb::module_ &m) {
       m, "ThermalModel",
       "Top-level owner for the thermal model workflow.\n\n"
       "Owns the thermal model, geometry model, parameters,\n"
-      "formulas, thermal data, solvers, and callbacks.")
+      "formulas, thermal data, solvers, and callbacks.",
+      nb::type_slots(thermal_model_gc_slots))
       .def(nb::init<const std::string &>(), "model_name"_a,
            "Create a ThermalModel with default-owned subsystems.")
       .def(nb::init<std::string, std::shared_ptr<ThermalMathematicalModel>,
@@ -448,8 +485,10 @@ inline void register_thermal_mathematical_model(nb::module_ &m) {
            "node_nums_1"_a, "node_nums_2"_a,
            "Compute total radiative heat flow [W] between two node groups.")
       .def("find_entity", &ThermalMathematicalModel::find_entity, "text"_a,
+           nb::keep_alive<0, 1>(),
            "Resolve an entity string to an Entity, or None if invalid.")
       .def("entity", &ThermalMathematicalModel::entity, "text"_a,
+           nb::keep_alive<0, 1>(),
            "Resolve an entity string to an Entity, raising if invalid.")
       // ── Callbacks ───────────────────────────────────────────────────
       .def("callback_solver_loop",

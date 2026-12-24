@@ -52,12 +52,19 @@ template <typename T>
   return nb::ndarray<nb::numpy, T, nb::ndim<1>>(owned->data(), 1, shape, owner);
 }
 
-// A read-only numpy view of a vector owned by the Python object `owner`.
+// A read-only numpy view of values that live as long as the Python object
+// `owner`.
 template <typename T>
-[[nodiscard]] nb::ndarray<nb::numpy, const T, nb::ndim<1>> view_of(const std::vector<T> &values,
+[[nodiscard]] nb::ndarray<nb::numpy, const T, nb::ndim<1>> view_of(std::span<const T> values,
                                                                     nb::handle owner) {
   const std::size_t shape[1] = {values.size()};
   return nb::ndarray<nb::numpy, const T, nb::ndim<1>>(values.data(), 1, shape, owner);
+}
+
+template <typename T>
+[[nodiscard]] nb::ndarray<nb::numpy, const T, nb::ndim<1>> view_of(const std::vector<T> &values,
+                                                                    nb::handle owner) {
+  return view_of(std::span<const T>(values), owner);
 }
 
 // Internal node indices are 32-bit in the core. nanobind converts an array of

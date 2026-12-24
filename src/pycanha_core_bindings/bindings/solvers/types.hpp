@@ -45,6 +45,10 @@ inline void register_steady(nb::module_ &m) {
       "refactorizes only when the matrix values differ from those of the last "
       "factorization, so the second iteration of a linear model, or a new "
       "solve of an unchanged model, costs one solve with the existing factors. "
+      "The formulas run once before the first linear solve and then after each "
+      "one, before the callbacks, so a new parameter value takes effect at "
+      "once, and a value written by hand on the target of a formula is "
+      "replaced when the solve starts. "
       "With fixed_couplings the couplings are read once per solve() and the "
       "matrices are not compared. With reuse_factors each iteration solves for "
       "the temperature change, A dT = b - A T, so the residual of the "
@@ -83,7 +87,8 @@ inline void register_transient(nb::module_ &m) {
       "time_step is required. The factorization is LU, or Cholesky for a model "
       "without radiative couplings (see the setting factorization). Every "
       "inner iteration reads the couplings and the capacities again, so "
-      "formulas and callbacks may change them during the run; with "
+      "formulas and callbacks may change them during the run (capacity_scheme "
+      "sets how a capacity that changes over a step is integrated); with "
       "fixed_couplings they are read once per solve() and the matrix is "
       "factorized again only when the temperatures change it. With "
       "reuse_factors each inner iteration solves for the temperature change, "
@@ -124,8 +129,13 @@ inline void register_sensitivity(nb::module_ &m) {
       "The derivatives are stored as the JAC attribute of the output model, at "
       "the same output times as the temperatures. The sensitivity solve uses "
       "the factors of the last step's matrix, so reuse_factors does not "
-      "apply. initialize() raises ValueError when no derivative parameter is "
-      "selected.");
+      "apply. A retracer cannot be attached.\n\n"
+      "initialize() raises ValueError when no derivative parameter is "
+      "selected, when a selected one is read by no formula of parameters only, "
+      "and when a formula that also reads entities reads it: that formula has "
+      "no derivatives. The derivatives come from the formulas initialize() "
+      "reads, so solve() raises ModelChangedError when a formula was added, "
+      "removed or moved after it, also by a callback.");
   cls.def(nb::init<std::shared_ptr<ThermalMathematicalModel>>(), "tmm"_a,
           nb::keep_alive<1, 2>(), "Create a solver for a model, with unset settings.")
       .def(
