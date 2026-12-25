@@ -942,7 +942,8 @@ inline void register_formulas(nb::module_ &m) {
       "Formulas written the same way apart from their numbers and node "
       "numbers are stored together, each with only its own numbers; a Formula "
       "object is built each time one is asked for, and holds no state of the "
-      "collection.")
+      "collection.",
+      nb::type_slots(formulas_gc_slots))
       .def(nb::init<>(), "Create an empty Formulas collection.")
       .def(nb::init<std::shared_ptr<ThermalNetwork>,
                     std::shared_ptr<Parameters>>(),

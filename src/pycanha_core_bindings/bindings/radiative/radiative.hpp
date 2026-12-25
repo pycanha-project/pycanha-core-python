@@ -21,11 +21,14 @@
 #include <vector>
 
 #include "bindings/utils/logger.hpp"
+#include "bindings/utils/ownership.hpp"
 #include "pycanha-core/globals.hpp"
 #include "pycanha-core/gmm/geometrymodel.hpp"
 #include "pycanha-core/radiative/radiative.hpp"
+#include "pycanha-core/solvers/solver_registry.hpp"
 #include "pycanha-core/tmm/networkmerge.hpp"
 #include "pycanha-core/tmm/thermalmathematicalmodel.hpp"
+#include "pycanha-core/tmm/thermalmodel.hpp"
 
 namespace pycanha::bindings::radiative {
 
@@ -47,6 +50,20 @@ using NodeNumVector = Eigen::Matrix<NodeNum, Eigen::Dynamic, 1>;
 // Every sparse result crosses as a scipy.sparse.csr_matrix: the core stores
 // them as row-major Eigen sparse matrices, which nanobind converts directly, so
 // there is no pycanha-specific CSR type to unpack on the Python side.
+// The pointer to its model that a retracer keeps. A ThermalModel owns the solvers
+// that own a retracer set on one of them, so a pointer that holds the Python
+// object of the model, and with it the ThermalModel, would keep all of them for
+// ever. The pointer the solvers themselves use does not.
+inline std::shared_ptr<pycanha::ThermalMathematicalModel> model_of_retracer(
+    nb::handle_t<pycanha::ThermalMathematicalModel> tmm) {
+  using pycanha::ThermalMathematicalModel;
+  const auto* model = nb::inst_ptr<ThermalMathematicalModel>(tmm);
+  if (PyObject* owner = pycanha::bindings::utils::thermal_models().find(model)) {
+    return nb::inst_ptr<pycanha::ThermalModel>(owner)->solvers().tmm_ptr();
+  }
+  return nb::cast<std::shared_ptr<ThermalMathematicalModel>>(tmm);
+}
+
 inline void register_radiative(nb::module_& m) {
   // ---- virtual bucket columns ---------------------------------------------
   // Every matrix result appends these columns after the num_faces real
@@ -735,10 +752,10 @@ inline void register_radiative(nb::module_& m) {
           "__init__",
           [](rad::RadiativeRetracer* self, rad::Device& device,
              const std::shared_ptr<gmm::GeometryModel>& geometry,
-             std::shared_ptr<pycanha::ThermalMathematicalModel> tmm, NodeNum space_node,
+             nb::handle_t<pycanha::ThermalMathematicalModel> tmm, NodeNum space_node,
              rad::RetracerOptions options) {
-            new (self) rad::RadiativeRetracer(device, geometry, std::move(tmm), space_node,
-                                              std::move(options));
+            new (self) rad::RadiativeRetracer(device, geometry, model_of_retracer(tmm),
+                                              space_node, std::move(options));
           },
           "device"_a, "gmm"_a, "tmm"_a, "space_node"_a,
           "options"_a = retracer_defaults, nb::keep_alive<1, 2>(),

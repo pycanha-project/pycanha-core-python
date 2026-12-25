@@ -15,10 +15,12 @@
 #include <nanobind/stl/vector.h>
 
 #include "bindings/parameters/callables.hpp"
+#include "bindings/solvers/registry.hpp"
 #include "bindings/tmm/bulk.hpp"
 #include "bindings/tmm/couplings.hpp"
 #include "bindings/tmm/thermalnetwork.hpp"
 #include "bindings/utils/logger.hpp"
+#include "bindings/utils/ownership.hpp"
 #include "bindings/utils/value_eq.hpp"
 #include "pycanha-core/conduction/options.hpp"
 #include "pycanha-core/globals.hpp"
@@ -177,81 +179,98 @@ inline void register_entities_helper(nb::module_ &m) {
            "submodel_2"_a, nb::keep_alive<0, 1>(), coupling_sm_doc);
 }
 
-// ThermalMathematicalModel stores Python callables inside C++ std::function
-// members and in its callable formulas, holding strong references that
-// Python's cyclic garbage collector cannot see. One that (directly or through
-// other objects) refers back to the model creates an uncollectable cycle, so
-// the model and everything it pins would stay alive until interpreter
-// shutdown, where nanobind reports them as leaked. These GC hooks expose (tp_traverse) and release (tp_clear)
-// those hidden references so such cycles are collected normally.
-inline int tmm_tp_traverse(PyObject *self, visitproc visit, void *arg) {
-  Py_VISIT(Py_TYPE(self));
-  if (!nb::inst_ready(self)) {
-    return 0;
-  }
-  auto *model = nb::inst_ptr<pycanha::ThermalMathematicalModel>(self);
+// Report and release what a model holds (see ownership.hpp): the functions of
+// its callbacks and callable formulas. A Formulas made in Python is reported
+// itself, and reports its functions.
+inline int visit_tmm(pycanha::ThermalMathematicalModel &model, visitproc visit, void *arg) {
   using FunctionCaster = nb::detail::type_caster<std::function<void()>>;
   for (const std::function<void()> *slot :
-       {&model->python_extern_callback_solver_loop,
-        &model->python_extern_callback_transient_time_change,
-        &model->python_extern_callback_transient_after_timestep}) {
+       {&model.python_extern_callback_solver_loop,
+        &model.python_extern_callback_transient_time_change,
+        &model.python_extern_callback_transient_after_timestep}) {
     if (const auto *wrapper = slot->target<FunctionCaster::pyfunc_wrapper_t>()) {
       Py_VISIT(wrapper->f);
     }
   }
-  return parameters::visit_functions(model->formulas(), visit, arg);
-}
-
-inline int tmm_tp_clear(PyObject *self) {
-  if (!nb::inst_ready(self)) {
+  if (PyObject *formulas = utils::python_object_of(model.formulas_ptr()); formulas != nullptr) {
+    Py_VISIT(formulas);
     return 0;
   }
-  auto *model = nb::inst_ptr<pycanha::ThermalMathematicalModel>(self);
-  model->python_extern_callback_solver_loop = []() {};
-  model->python_extern_callback_transient_time_change = []() {};
-  model->python_extern_callback_transient_after_timestep = []() {};
-  parameters::clear_functions(model->formulas());
-  return 0;
+  return parameters::visit_functions(model.formulas(), visit, arg);
+}
+
+inline void clear_tmm(pycanha::ThermalMathematicalModel &model) {
+  model.python_extern_callback_solver_loop = []() {};
+  model.python_extern_callback_transient_time_change = []() {};
+  model.python_extern_callback_transient_after_timestep = []() {};
+  if (utils::python_object_of(model.formulas_ptr()) == nullptr) {
+    parameters::clear_functions(model.formulas());
+  }
 }
 
 inline PyType_Slot tmm_gc_slots[] = {
-    {Py_tp_traverse, reinterpret_cast<void *>(tmm_tp_traverse)},
-    {Py_tp_clear, reinterpret_cast<void *>(tmm_tp_clear)},
+    {Py_tp_traverse,
+     reinterpret_cast<void *>(utils::traverse<pycanha::ThermalMathematicalModel, visit_tmm>)},
+    {Py_tp_clear,
+     reinterpret_cast<void *>(utils::clear<pycanha::ThermalMathematicalModel, clear_tmm>)},
     {0, nullptr}};
 
-// A ThermalModel owns its thermal mathematical model in C++. The Python object
-// of that model shows the functions above to the garbage collector; while
-// there is none, the ThermalModel does it for the callable formulas. Exactly
-// one of the two does, because each reference must be counted once.
-inline bool shows_formula_functions(pycanha::ThermalModel &model) {
-  return !nb::find(model.tmm()).is_valid();
-}
-
-inline int thermal_model_tp_traverse(PyObject *self, visitproc visit, void *arg) {
-  Py_VISIT(Py_TYPE(self));
-  if (!nb::inst_ready(self)) {
+// The same for a ThermalModel: its callbacks, and either the
+// ThermalMathematicalModel it was given, a Python object, or what the one it
+// made holds.
+inline int visit_thermal_model(pycanha::ThermalModel &model, visitproc visit, void *arg) {
+  if (const int result = solvers::visit_callbacks(model.callbacks(), visit, arg); result != 0) {
+    return result;
+  }
+  if (PyObject *tmm = utils::python_object_of(model.solvers().tmm_ptr()); tmm != nullptr) {
+    Py_VISIT(tmm);
     return 0;
   }
-  auto *model = nb::inst_ptr<pycanha::ThermalModel>(self);
-  return shows_formula_functions(*model)
-             ? parameters::visit_functions(model->formulas(), visit, arg)
-             : 0;
+  return visit_tmm(model.tmm(), visit, arg);
 }
 
-inline int thermal_model_tp_clear(PyObject *self) {
-  if (nb::inst_ready(self)) {
-    auto *model = nb::inst_ptr<pycanha::ThermalModel>(self);
-    if (shows_formula_functions(*model)) {
-      parameters::clear_functions(model->formulas());
-    }
+inline void clear_thermal_model(pycanha::ThermalModel &model) {
+  solvers::clear_callbacks(model.callbacks());
+  if (utils::python_object_of(model.solvers().tmm_ptr()) == nullptr) {
+    clear_tmm(model.tmm());
   }
-  return 0;
 }
 
 inline PyType_Slot thermal_model_gc_slots[] = {
-    {Py_tp_traverse, reinterpret_cast<void *>(thermal_model_tp_traverse)},
-    {Py_tp_clear, reinterpret_cast<void *>(thermal_model_tp_clear)},
+    {Py_tp_traverse,
+     reinterpret_cast<void *>(utils::traverse<pycanha::ThermalModel, visit_thermal_model>)},
+    {Py_tp_clear,
+     reinterpret_cast<void *>(utils::clear<pycanha::ThermalModel, clear_thermal_model>)},
     {0, nullptr}};
+
+// Record who owns the parts of a new model.
+inline void record_tmm(nb::handle self) {
+  auto &model = *nb::inst_ptr<pycanha::ThermalMathematicalModel>(self);
+  if (utils::python_object_of(model.formulas_ptr()) == nullptr) {
+    utils::owners().add(self, {&model.formulas()});
+  }
+}
+
+inline void record_thermal_model(nb::handle self) {
+  auto &model = *nb::inst_ptr<pycanha::ThermalModel>(self);
+  utils::thermal_models().add(self, {&model.tmm()});
+  if (utils::python_object_of(model.solvers().tmm_ptr()) == nullptr) {
+    utils::owners().add(self, {&model.callbacks(), &model.tmm(), &model.formulas()});
+  } else {
+    utils::owners().add(self, {&model.callbacks()});
+  }
+}
+
+// A copy owns itself: Python has the only reference to it.
+inline void record_tmm_copy(nb::handle copy) {
+  utils::owners().add(copy, {nb::inst_ptr<pycanha::ThermalMathematicalModel>(copy)});
+  record_tmm(copy);
+}
+
+inline void record_thermal_model_copy(nb::handle copy) {
+  utils::owners().add(copy, {nb::inst_ptr<pycanha::ThermalModel>(copy)});
+  record_thermal_model(copy);
+}
 
 inline void register_thermal_model(nb::module_ &m) {
   using pycanha::CallbackRegistry;
@@ -270,11 +289,12 @@ inline void register_thermal_model(nb::module_ &m) {
       "formulas, thermal data, solvers, and callbacks.",
       nb::type_slots(thermal_model_gc_slots));
   cls.def(nb::init<const std::string &>(), "model_name"_a,
+           nb::call_policy<utils::RecordSelf<record_thermal_model>>(),
            "Create a ThermalModel with default-owned subsystems.")
       .def(nb::init<std::string, std::shared_ptr<ThermalMathematicalModel>,
                     std::shared_ptr<GeometryModel>>(),
-           "model_name"_a, "tmm"_a, "gmm"_a, nb::keep_alive<1, 2>(),
-           nb::keep_alive<1, 3>(),
+           "model_name"_a, "tmm"_a, "gmm"_a,
+           nb::call_policy<utils::RecordSelf<record_thermal_model>>(),
            "Create a ThermalModel from existing TMM and GMM instances.")
       .def_prop_ro(
           "name",
@@ -302,7 +322,7 @@ inline void register_thermal_model(nb::module_ &m) {
       .def_prop_ro(
           "formulas",
           [](ThermalModel &self) -> Formulas & { return self.formulas(); },
-          nb::rv_policy::reference_internal,
+          nb::rv_policy::reference, nb::call_policy<utils::KeepOwner<Formulas>>(),
           "Reference to the owned Formulas collection.")
       .def_prop_ro(
           "thermal_data",
@@ -352,9 +372,10 @@ inline void register_thermal_model(nb::module_ &m) {
            "again at the start of the next solve. A RadiativeRetracer reads the "
            "geometry when it is made: after a change of shape, position or "
            "optical properties, make a new one.");
-  bind_flatten_and_copy(cls);
+  bind_flatten_and_copy<record_thermal_model_copy>(cls);
   cls.def("copy", &ThermalModel::copy, "new_name"_a = nb::none(),
           "with_thermal_data"_a = false,
+          nb::call_policy<utils::RecordCopy<record_thermal_model_copy>>(),
           "An independent copy of the model and its geometry, see "
           "ThermalMathematicalModel.copy(). Every object and material of the "
           "geometry is copied; items that share a material share its copy. The "
@@ -451,6 +472,7 @@ inline void register_thermal_mathematical_model(nb::module_ &m) {
       "solver callbacks. Non-copyable.",
       nb::type_slots(tmm_gc_slots));
   cls.def(nb::init<std::string>(), "model_name"_a,
+           nb::call_policy<utils::RecordSelf<record_tmm>>(),
            "Create a model with an empty network.")
       .def(nb::init<std::string, std::shared_ptr<ThermalNetwork>,
                     std::shared_ptr<Parameters>, std::shared_ptr<Formulas>,
@@ -520,7 +542,7 @@ inline void register_thermal_mathematical_model(nb::module_ &m) {
           [](ThermalMathematicalModel &self) -> Formulas & {
             return self.formulas();
           },
-          nb::rv_policy::reference_internal,
+          nb::rv_policy::reference, nb::call_policy<utils::KeepOwner<Formulas>>(),
           "Reference to the Formulas collection.")
       .def_prop_ro(
           "thermal_data",
@@ -669,9 +691,10 @@ inline void register_thermal_mathematical_model(nb::module_ &m) {
               "Python callable invoked after each transient timestep.");
 
   bind_submodel_registry(cls);
-  bind_flatten_and_copy(cls);
+  bind_flatten_and_copy<record_tmm_copy>(cls);
   cls.def("copy", &ThermalMathematicalModel::copy, "new_name"_a = nb::none(),
           "with_thermal_data"_a = false,
+          nb::call_policy<utils::RecordCopy<record_tmm_copy>>(),
           "An independent copy of the model: changing either never changes the "
           "other.\n\n"
           "It is named `new_name`, or the name + \"_copy\", and has the nodes, "

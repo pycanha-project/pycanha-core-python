@@ -216,7 +216,10 @@ inline void register_retracer(nb::module_ &m) {
       "radiative coupling output.\n\n"
       "A Python class can derive from it. It must call super().__init__() and "
       "define the eight functions; an exception in one of them reaches the "
-      "caller of solve(), except in is_initialized().")
+      "caller of solve(), except in is_initialized().\n\n"
+      "One that refers to its solver, or to the ThermalModel whose solver it is "
+      "set on, keeps both in memory: Python cannot free them. Call "
+      "set_retracer(None) when it is no longer needed.")
       .def(nb::init<>(), "To be called by the __init__ of a derived class.")
       .def("is_initialized", &Retracer::is_initialized,
            "Whether begin_solve() can run on the model as it is now, without "

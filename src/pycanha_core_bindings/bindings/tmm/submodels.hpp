@@ -23,6 +23,7 @@
 #include <nanobind/stl/vector.h>
 
 #include "bindings/tmm/arrays.hpp"
+#include "bindings/utils/ownership.hpp"
 #include "pycanha-core/globals.hpp"
 #include "pycanha-core/tmm/submodels.hpp"
 
@@ -244,7 +245,8 @@ template <typename Class> void bind_submodel_registry(nb::class_<Class> &cls) {
 }
 
 // flatten, unflatten, copy and flattened of the two model classes.
-template <typename Model> void bind_flatten_and_copy(nb::class_<Model> &cls) {
+template <void (*record_copy)(nb::handle), typename Model>
+void bind_flatten_and_copy(nb::class_<Model> &cls) {
   using pycanha::FlattenMapping;
   using Ids = std::vector<SubmodelId>;
   using Offsets = std::vector<NodeNum>;
@@ -283,6 +285,7 @@ template <typename Model> void bind_flatten_and_copy(nb::class_<Model> &cls) {
             return self.flattened(new_name, with_thermal_data);
           },
           "new_name"_a = nb::none(), "with_thermal_data"_a = false,
+          nb::call_policy<utils::RecordCopy<record_copy>>(),
           "A flattened copy: copy(), then flatten() on the copy. Returns "
           "(copy, mapping). This model never changes, also when the flatten is "
           "refused.")
@@ -293,7 +296,7 @@ template <typename Model> void bind_flatten_and_copy(nb::class_<Model> &cls) {
             return self.flattened(submodels, offsets, new_name, with_thermal_data);
           },
           "submodels"_a, "offsets"_a, "new_name"_a = nb::none(),
-          "with_thermal_data"_a = false,
+          "with_thermal_data"_a = false, nb::call_policy<utils::RecordCopy<record_copy>>(),
           "The same with the offset of each submodel given, see flatten().");
 }
 

@@ -1,5 +1,6 @@
 """RadiativeRetracer on a device."""
 
+import gc
 import sys
 
 import numpy as np
@@ -48,7 +49,10 @@ def lone_plate():
 
 
 def make_tmm(temperatures, dissipation=200.0):
-    model = pcc.tmm.ThermalMathematicalModel("tmm")
+    return fill(pcc.tmm.ThermalMathematicalModel("tmm"), temperatures, dissipation)
+
+
+def fill(model, temperatures, dissipation=200.0):
     numbers = np.arange(1, len(temperatures) + 1)
     model.add_nodes(numbers, T=np.array(temperatures), C=np.full(len(numbers), 500.0))
     model.add_nodes(np.array([SPACE]), type=pcc.NodeType.BOUNDARY, T=np.array([3.0]))
@@ -395,3 +399,62 @@ def test_couplings_written_by_hand_from_a_trace(device, source):
     replaced = source == pcc.parameters.Origin.RADIATIVE
     assert coupling(model) == pytest.approx(emissivity(300.0) if replaced else 0.123, rel=1e-6)
     assert model.radiative_couplings.source(1, SPACE) == source
+
+
+class KnowsItsThermalModel(pcc.tmm.ThermalMathematicalModel):
+    thermal_model = None
+
+
+def thermal_model():
+    return pcc.tmm.ThermalModel("model")
+
+
+def thermal_model_of_python_objects():
+    model = KnowsItsThermalModel("model")
+    model.thermal_model = pcc.tmm.ThermalModel("model", model, gmm.GeometryModel("geometry"))
+    return model.thermal_model
+
+
+def count_models():
+    gc.collect()
+    gc.collect()
+    kinds = (pcc.tmm.ThermalModel, pcc.tmm.ThermalMathematicalModel)
+    return sum(isinstance(item, kinds) for item in gc.get_objects())
+
+
+@pytest.mark.parametrize("make", [thermal_model, thermal_model_of_python_objects])
+class TestLifetime:
+    @pytest.mark.parametrize("own_solver", [True, False])
+    def test_a_dropped_model_is_freed_with_its_retracer(self, device, make, own_solver):
+        def solve():
+            tm = make()
+            fill(tm.tmm, [300.0])
+            retracer = rad.RadiativeRetracer(device, lone_plate(), tm.tmm, SPACE, options())
+            retracer.initialize()
+            solver = tm.solvers.steady.steady_state
+            if own_solver:
+                solver = solvers.steady.SteadyState(tm.tmm)
+            solver.max_iterations = 100
+            solver.set_retracer(retracer)
+            solver.initialize()
+            del retracer
+            gc.collect()
+            solver.solve()
+            assert solver.converged
+            assert solver.report().retraces > 0
+
+        before = count_models()
+        solve()
+        assert count_models() == before
+
+    def test_a_retracer_in_use_keeps_the_model(self, device, make):
+        def retracer_alone():
+            tm = make()
+            fill(tm.tmm, [300.0])
+            return rad.RadiativeRetracer(device, lone_plate(), tm.tmm, SPACE, options())
+
+        retracer = retracer_alone()
+        gc.collect()
+        retracer.initialize()
+        assert retracer.is_initialized()
+        assert retracer.statistics().space_total == pytest.approx(emissivity(300.0), rel=1e-6)

@@ -7,6 +7,7 @@
 
 #include <nanobind/nanobind.h>
 
+#include "bindings/utils/ownership.hpp"
 #include "pycanha-core/parameters/formula.hpp"
 #include "pycanha-core/parameters/formulas.hpp"
 
@@ -104,18 +105,24 @@ private:
   std::unordered_map<const pycanha::Formulas *, std::size_t> _live;
 };
 
-// tp_traverse and tp_clear of the functions `formulas` holds.
-inline int visit_functions(const pycanha::Formulas &formulas, visitproc visit, void *arg) {
+// Report and release the functions `formulas` holds.
+inline int visit_functions(pycanha::Formulas &formulas, visitproc visit, void *arg) {
   for (const StoredFunction *stored : HeldFunctions::instance().of(formulas)) {
     Py_VISIT(stored->get().ptr());
   }
   return 0;
 }
 
-inline void clear_functions(const pycanha::Formulas &formulas) {
+inline void clear_functions(pycanha::Formulas &formulas) {
   for (StoredFunction *stored : HeldFunctions::instance().of(formulas)) {
     stored->clear();
   }
 }
+
+inline PyType_Slot formulas_gc_slots[] = {
+    {Py_tp_traverse,
+     reinterpret_cast<void *>(utils::traverse<pycanha::Formulas, visit_functions>)},
+    {Py_tp_clear, reinterpret_cast<void *>(utils::clear<pycanha::Formulas, clear_functions>)},
+    {0, nullptr}};
 
 } // namespace pycanha::bindings::parameters
