@@ -132,10 +132,13 @@ inline void register_tables(nb::module_ &m) {
                    "The table's name.")
       .def_prop_ro(
           "lookup_table",
-          [](const Table &self) -> const pycanha::LookupTable1D & {
-            return self.lookup_table();
-          },
-          nb::rv_policy::reference_internal, "The data and its methods.")
+          // A copy, because Python cannot be given the const reference of C++.
+          // Written from outside, the data would no longer match the slopes that
+          // the table keeps next to it.
+          [](const Table &self) -> pycanha::LookupTable1D { return self.lookup_table(); },
+          "A copy of the data, with its methods. Writing to it changes no "
+          "table: use Parameters.set_table_values() and set_table_x(), or "
+          "remove the table and add it again to change its size.")
       .def_prop_ro("origin", &Table::origin, "Who wrote the table.")
       .def_prop_ro("evaluated_at",
                    [](const Table &self) { return self.evaluated_at(); },

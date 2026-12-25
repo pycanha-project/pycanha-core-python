@@ -71,6 +71,33 @@ def test_refused_names(parameters, name):
         parameters.add_table(name, linear_table())
 
 
+def test_writing_to_the_data_of_a_table_changes_no_table(parameters):
+    parameters.add_table("k", linear_table())
+    table = parameters.table("k")
+
+    # More points than the table has, then the same number, in place.
+    data = table.lookup_table
+    x = np.linspace(1.0, 3.0, 100_001)
+    data.set_data(x, 7.0 * x)
+    assert data.evaluate(1.5) == pytest.approx(10.5)
+    table.lookup_table.assign_y(np.array([0.0, 0.0, 0.0]))
+
+    for read in (table, parameters.table("k")):
+        np.testing.assert_array_equal(read.lookup_table.y, [10.0, 20.0, 30.0])
+        for argument in (1.0, 1.5, 2.999):
+            assert read.evaluate(argument) == pytest.approx(10.0 * argument)
+            assert read.slope(argument) == pytest.approx(10.0)
+
+
+def test_a_table_gets_more_points(parameters):
+    parameters.add_table("k", linear_table())
+    assert parameters.remove_table("k")
+    x = np.array([1.0, 1.5, 2.0, 3.0])
+    parameters.add_table("k", LookupTable1D(x, 2.0 * x))
+    assert parameters.table("k").evaluate(2.5) == pytest.approx(5.0)
+    assert parameters.table("k").slope(2.5) == pytest.approx(2.0)
+
+
 def test_values_are_edited_in_place(parameters):
     parameters.add_table("k", linear_table())
     parameters.set_table_values("k", np.array([1.0, 2.0, 4.0]))
