@@ -47,12 +47,16 @@ inline void GeometryModel_b(nb::module_& m) {
           },
           "object"_a, "Whether this object is registered.")
       .def("get", &GeometryModel::get, "name"_a,
+           nb::sig("def get(self, name: str) -> Geometry | None"),
            "Get a geometry by name (None if absent).")
       .def("get_item", &GeometryModel::get_item, "name"_a,
+           nb::sig("def get_item(self, name: str) -> GeometryItem | None"),
            "Get a GeometryItem by name (None if absent or wrong kind).")
       .def("get_group", &GeometryModel::get_group, "name"_a,
+           nb::sig("def get_group(self, name: str) -> GeometryGroup | None"),
            "Get a GeometryGroup by name (None if absent or wrong kind).")
       .def("get_cut_group", &GeometryModel::get_cut_group, "name"_a,
+           nb::sig("def get_cut_group(self, name: str) -> GeometryGroupCutted | None"),
            "Get a GeometryGroupCutted by name (None if absent or wrong kind).")
       .def(
           "remove",

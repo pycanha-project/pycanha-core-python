@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -14,6 +15,8 @@
 
 #include "bindings/tmm/arrays.hpp"
 #include "bindings/tmm/submodels.hpp"
+#include "bindings/utils/read_file.hpp"
+#include "bindings/utils/read_only.hpp"
 #include "bindings/utils/stored_doc.hpp"
 #include "pycanha-core/globals.hpp"
 #include "pycanha-core/io/esatan.hpp"
@@ -181,10 +184,14 @@ inline void register_thermaldata_types(nb::module_ &m) {
           static_cast<Eigen::VectorXd (LookupTable1D::*)(
               const Eigen::VectorXd &) const>(&LookupTable1D::evaluate),
           "x_values"_a, "Evaluate the table at an array of x values.")
-      .def_prop_ro("x", &LookupTable1D::x,
-                   "Input x data points (read-only view).")
-      .def_prop_ro("y", &LookupTable1D::y,
-                   "Output y data points (read-only view).")
+      .def_prop_ro(
+          "x", [](const LookupTable1D &self) { return utils::read_only(self.x()); },
+          nb::rv_policy::reference_internal,
+          "Input x data points (read-only view; see assign_x and set_data).")
+      .def_prop_ro(
+          "y", [](const LookupTable1D &self) { return utils::read_only(self.y()); },
+          nb::rv_policy::reference_internal,
+          "Output y data points (read-only view; see assign_y and set_data).")
       .def_prop_ro("size", &LookupTable1D::size,
                    "Number of data points in the table.")
       .def_prop_rw("interpolation_method",
@@ -243,8 +250,13 @@ inline void register_thermaldata_types(nb::module_ &m) {
               const Eigen::VectorXd &) const>(&LookupTableVec1D::evaluate),
           "x_values"_a,
           "Evaluate the table at an array of x values, returning a matrix.")
-      .def_prop_ro("x", &LookupTableVec1D::x, "Input x data points.")
-      .def_prop_ro("y", &LookupTableVec1D::y, "Output y matrix.")
+      .def_prop_ro(
+          "x", [](const LookupTableVec1D &self) { return utils::read_only(self.x()); },
+          nb::rv_policy::reference_internal,
+          "Input x data points (read-only view; see set_data).")
+      .def_prop_ro(
+          "y", [](const LookupTableVec1D &self) { return utils::read_only(self.y()); },
+          nb::rv_policy::reference_internal, "Output y matrix (read-only view; see set_data).")
       .def_prop_ro("size", &LookupTableVec1D::size,
                    "Number of x data points.")
       .def_prop_ro("num_values", &LookupTableVec1D::num_values,
@@ -427,21 +439,16 @@ inline void register_thermaldata_types(nb::module_ &m) {
       .def(nb::init<>(), "Create an empty NamedConstants container.")
       .def_prop_ro(
           "times",
-          [](const NamedConstants &self) -> const Eigen::VectorXd & {
-            return self.times();
-          },
+          [](const NamedConstants &self) { return utils::read_only(self.times()); },
           nb::rv_policy::reference_internal,
-          "Shared time axis, one entry per timestep.")
+          "Shared time axis, one entry per timestep (read-only view).")
       .def_prop_ro(
           "real_names",
           [](const NamedConstants &self) { return self.real_names(); },
           "Names of the $REAL constants.")
       .def_prop_ro(
           "real_values",
-          [](const NamedConstants &self)
-              -> const NamedConstants::RealMatrix & {
-            return self.real_values();
-          },
+          [](const NamedConstants &self) { return utils::read_only(self.real_values()); },
           nb::rv_policy::reference_internal,
           "$REAL values (num_timesteps x num_real), read-only view.")
       .def_prop_ro(
@@ -450,9 +457,7 @@ inline void register_thermaldata_types(nb::module_ &m) {
           "Names of the $INTEGER constants.")
       .def_prop_ro(
           "int_values",
-          [](const NamedConstants &self) -> const NamedConstants::IntMatrix & {
-            return self.int_values();
-          },
+          [](const NamedConstants &self) { return utils::read_only(self.int_values()); },
           nb::rv_policy::reference_internal,
           "$INTEGER values (num_timesteps x num_int), read-only view.")
       .def_prop_ro(
@@ -464,6 +469,24 @@ inline void register_thermaldata_types(nb::module_ &m) {
       .def("char_value", &NamedConstants::char_value, "t"_a, "c"_a,
            "Raw fixed-width value of character constant c at timestep t "
            "(trailing spaces not stripped).")
+      .def(
+          "set_char_storage",
+          [](NamedConstants &self, std::size_t width, const nb::bytes &buffer) {
+            // The core reads the values at offsets into the buffer.
+            const std::size_t size =
+                static_cast<std::size_t>(self.num_timesteps()) * self.char_names().size() * width;
+            if (buffer.size() != size) {
+              throw std::invalid_argument("The buffer has " + std::to_string(buffer.size()) +
+                                          " bytes; the character constants take " +
+                                          std::to_string(size));
+            }
+            self.set_char_storage(width,
+                                  std::vector<char>(buffer.c_str(), buffer.c_str() + size));
+          },
+          "width"_a, "buffer"_a,
+          "Replace the character values: `width` bytes per value, by timestep "
+          "and then by constant. ValueError when the buffer does not have "
+          "num_timesteps * len(char_names) * width bytes.")
       .def_prop_ro("num_timesteps", &NamedConstants::num_timesteps,
                    "Number of timesteps in the shared time axis.");
 
@@ -659,9 +682,10 @@ inline void register_thermaldata_types(nb::module_ &m) {
       [](const std::string &filepath, ThermalData &thermal_data,
          const std::string &model_name, bool overwrite,
          const std::vector<DataModelAttribute> &attributes) {
-        return pycanha::read_tmd_transient(filepath, thermal_data,
-                                            model_name, overwrite,
-                                            attributes);
+        return utils::read_tmd_file(filepath, [&] {
+          return pycanha::read_tmd_transient(filepath, thermal_data, model_name, overwrite,
+                                             attributes);
+        });
       },
       "filepath"_a, "thermal_data"_a, "model_name"_a,
       "overwrite"_a = false,
@@ -672,7 +696,8 @@ inline void register_thermaldata_types(nb::module_ &m) {
               DataModelAttribute::QI, DataModelAttribute::QR,
               DataModelAttribute::QS},
       "Read ESATAN TMD transient results into a named DataModel.\n\n"
-      "Returns a list of node numbers found in the file.");
+      "Returns a list of node numbers found in the file. Raises RuntimeError "
+      "for a file that cannot be read.");
 }
 
 } // namespace pycanha::bindings::thermaldata

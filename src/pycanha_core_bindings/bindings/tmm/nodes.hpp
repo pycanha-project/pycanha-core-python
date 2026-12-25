@@ -88,7 +88,7 @@ inline void Node_b(nb::module_ &m) {
       .def(
           "parent_pointer",
           [](Node &self) { return self.get_parent_pointer().lock(); },
-          nb::rv_policy::reference,
+          nb::rv_policy::reference, nb::sig("def parent_pointer(self) -> Nodes | None"),
           "Return the parent Nodes container, or None if standalone.")
       .def("parent_pointer_address", &Node::get_int_parent_pointer,
            "Memory address of the parent Nodes container.");

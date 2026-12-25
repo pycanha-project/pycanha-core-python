@@ -13,6 +13,7 @@ pycanha_core(\.[a-z_]+)*\.[a-z][a-z0-9_]*
 
 # Static methods are nanobind function objects too, stored on the class
 # without a staticmethod wrapper.
+pycanha_core\.conduction\.MeridianProfile\.make_[a-z]+
 pycanha_core\.gmm\.Color\.get_rgb_from_color_palette
 pycanha_core\.gmm\.CoordinateTransformation\.from_euler
 pycanha_core\.gmm\.CoordinateTransformation\.from_rotation

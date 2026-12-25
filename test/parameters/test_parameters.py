@@ -87,3 +87,92 @@ class TestParameters:
         size = params.get_size_of_parameter("k")
         assert isinstance(size, int)
         assert size > 0
+
+
+class TestNumpyValues:
+    @pytest.mark.parametrize(
+        ("given", "stored"),
+        [
+            (np.int64(3), 3),
+            (np.uint8(3), 3),
+            (np.float32(2.5), 2.5),
+            (np.float64(2.5), 2.5),
+            (np.bool_(True), True),
+            (np.array(3), 3),
+            (np.array([2.5]), 2.5),
+        ],
+    )
+    def test_one_number_is_stored_as_that_number(self, given, stored):
+        params = Parameters()
+        params.add_parameter("x", stored)
+        params.set_parameter("x", given)
+        value = params.get_parameter("x")
+        assert type(value) is type(stored)
+        assert value == stored
+
+    @pytest.mark.parametrize("dtype", [np.int8, np.int16, np.int32, np.int64, np.uint16])
+    def test_a_matrix_of_any_integers_stays_one_of_integers(self, dtype):
+        params = Parameters()
+        params.add_parameter("m", np.array([[1, 2], [3, 4]], dtype=dtype))
+        value = params.get_parameter("m")
+        assert value.dtype.kind == "i"
+        np.testing.assert_array_equal(value, [[1, 2], [3, 4]])
+
+    def test_a_read_only_matrix_is_accepted(self):
+        matrix = np.eye(2)
+        matrix.flags.writeable = False
+        params = Parameters()
+        params.add_parameter("m", matrix)
+        np.testing.assert_array_equal(params.get_parameter("m"), np.eye(2))
+
+    def test_integers_that_do_not_fit_are_refused(self):
+        params = Parameters()
+        with pytest.raises(OverflowError, match="32 bits"):
+            params.add_parameter("m", np.array([[1, 2**40]]))
+        with pytest.raises(OverflowError, match="64 bits"):
+            params.add_parameter("n", 2**70)
+        assert params.size() == 0
+
+    @pytest.mark.parametrize(
+        ("bad", "text"),
+        [
+            (np.zeros(3), r"ndarray of shape \(3,\)"),
+            (np.zeros((2, 2, 2)), r"ndarray of shape \(2, 2, 2\)"),
+            ([1.0, 2.0], "list"),
+            (None, "NoneType"),
+            (np.complex128(1j), "complex"),
+            (np.longdouble(2.5), "longdouble"),
+            (np.full((2, 2), 1j), "booleans, integers or floats"),
+            (np.full((2, 2), None), "booleans, integers or floats"),
+        ],
+    )
+    def test_anything_else_is_a_type_error(self, bad, text):
+        params = Parameters()
+        with pytest.raises(TypeError, match=text):
+            params.add_parameter("x", bad)
+
+
+class TestParameterHandle:
+    def test_a_handle_follows_its_parameter(self):
+        params = Parameters()
+        params.add_parameter("k", 1.0)
+        handle = params.get_parameter_handle("k")
+        assert (handle.is_valid(), handle.get_idx()) == (True, params.get_idx("k"))
+        handle.set_value(np.float32(2.5))
+        handle.rename("conductivity")
+        assert (handle.get_name(), handle.get_value()) == ("conductivity", 2.5)
+        assert params.get_parameter("conductivity") == 2.5
+        handle.remove()
+        assert params.size() == 0
+        assert not handle.is_valid()
+        assert handle.get_name() is handle.get_value() is handle.get_idx() is None
+
+    def test_a_missing_parameter_gives_a_handle_that_is_not_valid(self):
+        assert not Parameters().get_parameter_handle("k").is_valid()
+
+    def test_a_handle_keeps_the_store_alive(self):
+        params = Parameters()
+        params.add_parameter("k", 1.0)
+        handle = params.get_parameter_handle("k")
+        del params
+        assert handle.get_value() == 1.0

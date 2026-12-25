@@ -77,6 +77,7 @@ inline void Geometry_b(nb::module_& m) {
            "Force a rebuild of this object's subtree mesh.")
       .def_prop_ro("owning_model", &Geometry::owning_model,
                    nb::rv_policy::reference,
+                   nb::sig("def owning_model(self) -> GeometryModel | None"),
                    "The GeometryModel this object is registered with, or None.");
 }
 

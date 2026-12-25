@@ -9,6 +9,7 @@
 #include "bindings/tmm/bulk.hpp"
 #include "bindings/utils/value_eq.hpp"
 #include "pycanha-core/tmm/bulk.hpp"
+#include "pycanha-core/tmm/couplingmatrices.hpp"
 #include "pycanha-core/tmm/node.hpp"
 #include "pycanha-core/tmm/thermalnetwork.hpp"
 
@@ -16,6 +17,7 @@ namespace nb = nanobind;
 using namespace nanobind::literals; // NOLINT(build/namespaces)
 
 using pycanha::ConductiveCouplings;
+using pycanha::CouplingMatrices;
 using pycanha::Node;
 using pycanha::Nodes;
 using pycanha::RadiativeCouplings;
@@ -125,6 +127,18 @@ inline void ThermalNetwork_b(nb::module_ &m) {
           },
           nb::rv_policy::reference_internal,
           "Reference to the RadiativeCouplings container.")
+      .def(
+          "conductive_matrices",
+          [](ThermalNetwork &self) -> CouplingMatrices & { return self.conductive_matrices(); },
+          nb::rv_policy::reference_internal,
+          "The CouplingMatrices of the conductive couplings, sized to the "
+          "current nodes, as a reference into the network.")
+      .def(
+          "radiative_matrices",
+          [](ThermalNetwork &self) -> CouplingMatrices & { return self.radiative_matrices(); },
+          nb::rv_policy::reference_internal,
+          "The CouplingMatrices of the radiative couplings, sized to the "
+          "current nodes, as a reference into the network.")
       .def("structure_versions", &ThermalNetwork::structure_versions,
            "Snapshot of the structure versions of the nodes and both coupling "
            "containers.")

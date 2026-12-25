@@ -93,43 +93,43 @@ inline void register_conduction(nb::module_& m) {
       m, "DiagnosticCode",
       "Why the builder skipped something or had to approximate it. A "
       "diagnostic never fails the build.")
-      .value("CutFacePairs", cond::DiagnosticCode::CutFacePairs,
+      .value("CUT_FACE_PAIRS", cond::DiagnosticCode::CutFacePairs,
              "Face pairs of an item that other geometry cuts: their capacity "
              "and through-thickness conductance are scaled by the area that "
              "survives, and the in-plane conductors touching them are "
              "removed. Face pairs cut away completely contribute nothing.")
-      .value("UncoupledNodes", cond::DiagnosticCode::UncoupledNodes,
+      .value("UNCOUPLED_NODES", cond::DiagnosticCode::UncoupledNodes,
              "Diffusive nodes left with no conductive coupling once the "
              "in-plane conductors of cut face pairs were removed.")
-      .value("UnmeshedPrimitive", cond::DiagnosticCode::UnmeshedPrimitive,
+      .value("UNMESHED_PRIMITIVE", cond::DiagnosticCode::UnmeshedPrimitive,
              "The primitive produces no faces at all (Cube and "
              "TriangularPrism are cutter-only).")
-      .value("InactiveSideSkipped", cond::DiagnosticCode::InactiveSideSkipped,
+      .value("INACTIVE_SIDE_SKIPPED", cond::DiagnosticCode::InactiveSideSkipped,
              "A side carrying node numbers that one of the active-side "
              "selectors excludes: either it takes part in neither physics, and "
              "so contributes nothing at all, or it is radiative only, and so "
              "defines nodes with capacitance but no conductors.")
-      .value("MissingBulk", cond::DiagnosticCode::MissingBulk,
+      .value("MISSING_BULK", cond::DiagnosticCode::MissingBulk,
              "No bulk material on an active side: the side still defines "
              "nodes, but with no capacitance and no conductors.")
-      .value("ZeroThickness", cond::DiagnosticCode::ZeroThickness,
+      .value("ZERO_THICKNESS", cond::DiagnosticCode::ZeroThickness,
              "Zero thickness on an active side.")
-      .value("ZeroConductivity", cond::DiagnosticCode::ZeroConductivity,
+      .value("ZERO_CONDUCTIVITY", cond::DiagnosticCode::ZeroConductivity,
              "Zero conductivity on a conductively active side.")
-      .value("MixedBulkOnNode", cond::DiagnosticCode::MixedBulkOnNode,
+      .value("MIXED_BULK_ON_NODE", cond::DiagnosticCode::MixedBulkOnNode,
              "The two sides mapped to one node carry different bulk "
              "materials; the contributions are summed anyway.")
-      .value("DiscreteLinkFallback", cond::DiagnosticCode::DiscreteLinkFallback,
+      .value("DISCRETE_LINK_FALLBACK", cond::DiagnosticCode::DiscreteLinkFallback,
              "The primitive has no closed-form conduction profile -- a "
              "triangle's fan parametrisation is not orthogonal, a "
              "quadrilateral's bilinear face pairs vary in width -- so its "
              "conductors come from the discrete shared-edge path instead.")
-      .value("NoNodeNumbers", cond::DiagnosticCode::NoNodeNumbers,
+      .value("NO_NODE_NUMBERS", cond::DiagnosticCode::NoNodeNumbers,
              "The item has no node numbers assigned on any active side.")
-      .value("DegenerateFacePair", cond::DiagnosticCode::DegenerateFacePair,
+      .value("DEGENERATE_FACE_PAIR", cond::DiagnosticCode::DegenerateFacePair,
              "A face with zero parametric extent, which carries no "
              "conductance.")
-      .value("AxisSingularity", cond::DiagnosticCode::AxisSingularity,
+      .value("AXIS_SINGULARITY", cond::DiagnosticCode::AxisSingularity,
              "A face band reaching the axis of revolution, whose "
              "around-the-axis conductance uses the near-axis form.");
 
@@ -382,19 +382,34 @@ inline void register_conduction(nb::module_& m) {
       m, "MeridianProfile",
       "The two scalar maps one-dimensional conduction needs from a primitive: "
       "the coordinate heat flows along in direction 1, and the potential "
-      "Phi = integral of dl2 / rho along the meridian. Obtained from "
-      "profile_of().");
+      "Phi = integral of dl2 / rho along the meridian. profile_of() gives the "
+      "one of a primitive; the make functions build one from its dimensions. "
+      "Angles are in radians and lengths in metres.");
 
   nb::enum_<cond::MeridianProfile::Kind>(
       profile, "Kind", "Which surface of revolution the profile describes.")
-      .value("Planar", cond::MeridianProfile::Kind::Planar)
-      .value("Disc", cond::MeridianProfile::Kind::Disc)
-      .value("Cylinder", cond::MeridianProfile::Kind::Cylinder)
-      .value("Cone", cond::MeridianProfile::Kind::Cone)
-      .value("Sphere", cond::MeridianProfile::Kind::Sphere)
-      .value("Paraboloid", cond::MeridianProfile::Kind::Paraboloid);
+      .value("PLANAR", cond::MeridianProfile::Kind::Planar)
+      .value("DISC", cond::MeridianProfile::Kind::Disc)
+      .value("CYLINDER", cond::MeridianProfile::Kind::Cylinder)
+      .value("CONE", cond::MeridianProfile::Kind::Cone)
+      .value("SPHERE", cond::MeridianProfile::Kind::Sphere)
+      .value("PARABOLOID", cond::MeridianProfile::Kind::Paraboloid);
 
   profile
+      .def_static("make_planar", &cond::MeridianProfile::make_planar, "dir1_length"_a,
+                  "dir2_length"_a, "The profile of a rectangle.")
+      .def_static("make_disc", &cond::MeridianProfile::make_disc, "angle_span"_a,
+                  "closes_ring"_a, "inner_radius"_a, "outer_radius"_a, "The profile of a disc.")
+      .def_static("make_cylinder", &cond::MeridianProfile::make_cylinder, "angle_span"_a,
+                  "closes_ring"_a, "radius"_a, "height"_a, "The profile of a cylinder.")
+      .def_static("make_cone", &cond::MeridianProfile::make_cone, "angle_span"_a,
+                  "closes_ring"_a, "radius1"_a, "radius2"_a, "height"_a,
+                  "The profile of a cone.")
+      .def_static("make_sphere", &cond::MeridianProfile::make_sphere, "angle_span"_a,
+                  "closes_ring"_a, "radius"_a, "min_latitude"_a, "max_latitude"_a,
+                  "The profile of a sphere between two latitudes.")
+      .def_static("make_paraboloid", &cond::MeridianProfile::make_paraboloid, "angle_span"_a,
+                  "closes_ring"_a, "radius"_a, "height"_a, "The profile of a paraboloid.")
       .def_prop_ro("kind", &cond::MeridianProfile::kind,
                    "The profile Kind.")
       .def_prop_ro("closes_ring", &cond::MeridianProfile::closes_ring,

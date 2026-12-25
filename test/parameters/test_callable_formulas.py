@@ -4,6 +4,7 @@ import gc
 import math
 import weakref
 
+import numpy as np
 import pycanha_core as pcc
 import pytest
 
@@ -96,11 +97,25 @@ def test_an_exception_reaches_the_caller_of_a_solve(basic_tmm):
     assert solver.converged
 
 
-@pytest.mark.parametrize("bad", ["text", None, object()])
-def test_a_result_that_is_no_number_is_an_error(model, bad):
+@pytest.mark.parametrize(
+    ("bad", "name"), [("text", "str"), (None, "NoneType"), (object(), "object")]
+)
+def test_a_result_that_is_no_number_names_its_formula(model, bad, name):
+    message = f"The function of the formula of QR1 returned {name} where a float was expected"
     model.formulas.add_callable_formula("QR1", lambda: bad)
-    with pytest.raises((TypeError, RuntimeError)):
+    with pytest.raises(TypeError, match=message):
         model.formulas.apply_formulas()
+    model.formulas.remove_formula("QR1")
+    model.formulas.add_formula(CallableFormula(model.entities.other_heat(1), lambda: bad))
+    with pytest.raises(TypeError, match=message):
+        model.formulas.apply_formulas()
+
+
+@pytest.mark.parametrize("number", [np.float32(2.5), np.int64(2), 2])
+def test_a_numpy_number_is_a_result(model, number):
+    model.formulas.add_callable_formula("QR1", lambda: number)
+    model.formulas.apply_formulas()
+    assert model.nodes.get_qr(1) == number
 
 
 def test_something_that_cannot_be_called_is_refused(model):

@@ -79,8 +79,8 @@ class TestNetworkPart:
         assert sum(model.tmm.nodes.get_a(node) for node in range(1, 13)) == pytest.approx(1.0)
 
     def test_new_diagnostic_codes(self):
-        assert cond.diagnostic_code_name(cond.DiagnosticCode.CutFacePairs) == "CutFacePairs"
-        assert cond.diagnostic_code_name(cond.DiagnosticCode.UncoupledNodes) == "UncoupledNodes"
+        assert cond.diagnostic_code_name(cond.DiagnosticCode.CUT_FACE_PAIRS) == "CutFacePairs"
+        assert cond.diagnostic_code_name(cond.DiagnosticCode.UNCOUPLED_NODES) == "UncoupledNodes"
 
 
 class TestNetworkPartSides:

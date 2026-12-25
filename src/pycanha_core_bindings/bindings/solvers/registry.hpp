@@ -115,7 +115,10 @@ inline void register_callbacks(nb::module_ &m) {
   using pycanha::solvers::Solver;
 
   nb::class_<CallbackContext>(m, "CallbackContext",
-                              "Callback execution context for model-owned callbacks.")
+                              "What a callback receives: the model, the solver and the "
+                              "time of the solve that runs it. It is valid only during "
+                              "the callback; keep the model or the solver, not the "
+                              "context.")
       .def_prop_ro(
           "tm", [](CallbackContext &self) -> ThermalModel & { return self.tm(); },
           nb::rv_policy::reference_internal, "Reference to the owning ThermalModel.")

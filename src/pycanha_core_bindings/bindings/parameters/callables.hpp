@@ -1,11 +1,14 @@
 #pragma once
 
 #include <memory>
+#include <stdexcept>
+#include <string>
 #include <unordered_map>
 #include <utility>
 #include <vector>
 
 #include <nanobind/nanobind.h>
+#include <nanobind/stl/string.h>
 
 #include "bindings/utils/ownership.hpp"
 #include "pycanha-core/parameters/formula.hpp"
@@ -20,7 +23,9 @@ namespace pycanha::bindings::parameters {
 // the function has one strong reference whatever the number of formulas.
 class StoredFunction {
 public:
-  explicit StoredFunction(nb::callable function) : _function(std::move(function)) {}
+  // `target` is the formula's, for the error messages.
+  StoredFunction(nb::callable function, std::string target)
+      : _function(std::move(function)), _target(std::move(target)) {}
   StoredFunction(const StoredFunction &) = delete;
   StoredFunction &operator=(const StoredFunction &) = delete;
   StoredFunction(StoredFunction &&) = delete;
@@ -33,12 +38,14 @@ public:
   }
 
   [[nodiscard]] nb::handle get() const { return _function; }
+  [[nodiscard]] const std::string &target() const { return _target; }
   // For the garbage collector: drops the function of a formula that is about
   // to be destroyed with its model.
   void clear() { _function.reset(); }
 
 private:
   nb::object _function;
+  std::string _target;
 };
 
 // What a CallableFormula of the bindings runs.
@@ -50,7 +57,15 @@ struct FunctionCall {
     if (!stored->get().is_valid()) {
       throw std::runtime_error("The function of this formula was already released");
     }
-    return nb::cast<double>(stored->get()());
+    const nb::object result = stored->get()();
+    double value = 0.0;
+    if (!nb::try_cast<double>(result, value)) {
+      const std::string message = "The function of the formula of " + stored->target() +
+                                  " returned " + nb::type_name(result.type()).c_str() +
+                                  " where a float was expected";
+      throw nb::type_error(message.c_str());
+    }
+    return value;
   }
 };
 

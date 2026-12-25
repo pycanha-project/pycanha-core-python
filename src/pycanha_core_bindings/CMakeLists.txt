@@ -13,6 +13,14 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 find_package(Python COMPONENTS Interpreter Development REQUIRED)
+
+# On Linux nanobind compiles its library with -mtls-dialect=gnu2 when the
+# compiler accepts it. Its trampolines hold a thread-local variable, so the
+# linker then makes the extension require GLIBC_ABI_GNU2_TLS, which auditwheel
+# rejects for every manylinux tag that Ubuntu 24.04 or Debian 13 can install.
+# Setting the result of nanobind's compiler check beforehand keeps the default
+# dialect; it costs about 0.25 ns per call into a Python override.
+set(NB_HAS_MTLS_GNU2 OFF CACHE INTERNAL "")
 find_package(nanobind CONFIG REQUIRED)
 find_package(pycanha-core CONFIG REQUIRED)
 

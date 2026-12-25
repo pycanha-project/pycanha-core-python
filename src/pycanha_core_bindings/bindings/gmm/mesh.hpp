@@ -39,6 +39,10 @@ inline void bind_mesh_ops_for(nb::module_& m) {
   namespace ops = pycanha::gmm::mesh::ops;
   m.def("compute_areas", &ops::compute_areas<Scalar>, "mesh"_a,
         "Per-triangle areas (M,).");
+  m.def("compute_face_areas", &ops::compute_face_areas<Scalar>, "mesh"_a,
+        "Per-face areas (Nf,), by face id: the sum of the areas of the face's "
+        "triangles. The two sides of a face pair have the same area, and a "
+        "face without triangles has zero.");
   m.def("compute_centroids", &ops::compute_centroids<Scalar>, "mesh"_a,
         "Per-triangle centroids (M, 3).");
   m.def("compute_face_normals", &ops::compute_face_normals<Scalar>, "mesh"_a,

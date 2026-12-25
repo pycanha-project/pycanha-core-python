@@ -81,6 +81,8 @@ Meshes
 .. autoclass:: ActiveSide
    :members:
 
+.. autofunction:: active_side_includes
+
 .. autoclass:: ThermalMesh
    :members:
    :special-members: __init__
@@ -195,6 +197,8 @@ Functions on primitives and meshes
 .. autofunction:: distance
 
 .. autofunction:: compute_areas
+
+.. autofunction:: compute_face_areas
 
 .. autofunction:: compute_centroids
 

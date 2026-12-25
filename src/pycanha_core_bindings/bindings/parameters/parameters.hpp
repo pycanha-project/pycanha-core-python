@@ -38,6 +38,79 @@ using namespace nanobind::literals; // NOLINT(build/namespaces)
 
 namespace pycanha::bindings::parameters {
 
+// The matrix of a parameter given as a 2-D array.
+inline pycanha::Parameters::ThermalValue to_matrix(nb::handle value) {
+  using pycanha::Parameters;
+  using nb::dlpack::dtype_code;
+  using Integers =
+      Eigen::Matrix<std::int64_t, Eigen::Dynamic, Eigen::Dynamic, Eigen::RowMajor>;
+  nb::ndarray<nb::ro> array;
+  const bool numeric = nb::try_cast(value, array);
+  switch (numeric ? static_cast<dtype_code>(array.dtype().code) : dtype_code::Complex) {
+  case dtype_code::Bool:
+    return nb::cast<Parameters::MatrixRXb>(value);
+  case dtype_code::Int:
+  case dtype_code::UInt: {
+    // The core keeps the integers of a matrix in 32 bits.
+    const auto integers = nb::cast<Integers>(value);
+    Parameters::MatrixRXi stored = integers.cast<int>();
+    if (stored.cast<std::int64_t>() != integers) {
+      throw std::overflow_error("An integer of the matrix does not fit in 32 bits; give the "
+                                "matrix as floats");
+    }
+    return stored;
+  }
+  case dtype_code::Float:
+    return nb::cast<Parameters::MatrixRXd>(value);
+  default:
+    throw nb::type_error("A matrix parameter takes booleans, integers or floats");
+  }
+}
+
+// The value of a parameter given from Python. A numpy number, or an array of
+// one number, is that number.
+inline pycanha::Parameters::ThermalValue to_thermal_value(nb::handle value) {
+  if (nb::isinstance<bool>(value)) {
+    return nb::cast<bool>(value);
+  }
+  if (nb::isinstance<nb::int_>(value)) {
+    std::int64_t integer = 0;
+    if (!nb::try_cast(value, integer)) {
+      throw std::overflow_error("An integer parameter must fit in 64 bits");
+    }
+    return integer;
+  }
+  if (nb::isinstance<nb::float_>(value)) {
+    return nb::cast<double>(value);
+  }
+  if (nb::isinstance<nb::str>(value)) {
+    return nb::cast<std::string>(value);
+  }
+  if (const nb::object ndim = nb::getattr(value, "ndim", nb::none()); !ndim.is_none()) {
+    const int dimensions = nb::cast<int>(ndim);
+    if (dimensions == 2) {
+      return to_matrix(value);
+    }
+    if (dimensions == 0 || (dimensions == 1 && nb::len(value) == 1)) {
+      // A number with no Python equivalent (numpy.longdouble) gives itself.
+      if (const nb::object number = value.attr("item")(); !number.type().is(value.type())) {
+        return to_thermal_value(number);
+      }
+    }
+  }
+  std::string message = "A parameter takes a bool, an int, a float, a str or a 2-D array, not ";
+  message += nb::type_name(value.type()).c_str();
+  if (nb::hasattr(value, "shape")) {
+    const nb::object shape = value.attr("shape");
+    message += std::string(" of shape ") + nb::str(shape).c_str();
+  }
+  throw nb::type_error(message.c_str());
+}
+
+inline nb::object to_python(const pycanha::Parameters::ThermalValue &value) {
+  return std::visit([](const auto &item) -> nb::object { return nb::cast(item); }, value);
+}
+
 // Before every other module: Origin is the type of default arguments there,
 // and nanobind converts a default to Python when the function is defined.
 inline void register_origin(nb::module_ &m) {
@@ -159,50 +232,42 @@ inline void register_parameters(nb::module_ &m) {
   using pycanha::Parameters;
   using pycanha::Table;
 
-  auto to_thermal_value = [](const nb::object &value) {
-    if (nb::isinstance<bool>(value)) {
-      return Parameters::ThermalValue(nb::cast<bool>(value));
-    }
-    if (nb::isinstance<nb::int_>(value)) {
-      return Parameters::ThermalValue(nb::cast<std::int64_t>(value));
-    }
-    if (nb::isinstance<nb::float_>(value)) {
-      return Parameters::ThermalValue(nb::cast<double>(value));
-    }
-    if (nb::isinstance<nb::str>(value)) {
-      return Parameters::ThermalValue(nb::cast<std::string>(value));
-    }
-
-    if (nb::isinstance<nb::ndarray<nb::numpy>>(value)) {
-      if (nb::isinstance<nb::ndarray<nb::numpy, bool>>(value)) {
-        return Parameters::ThermalValue(nb::cast<Parameters::MatrixRXb>(value));
-      }
-      if (nb::isinstance<nb::ndarray<nb::numpy, std::int32_t>>(value) ||
-          nb::isinstance<nb::ndarray<nb::numpy, std::int64_t>>(value)) {
-        return Parameters::ThermalValue(nb::cast<Parameters::MatrixRXi>(value));
-      }
-      return Parameters::ThermalValue(nb::cast<Parameters::MatrixRXd>(value));
-    }
-
-    throw nb::type_error("Unsupported parameter value type");
-  };
-
-  auto to_python = [](const Parameters::ThermalValue &value) {
-    return std::visit(
-        [](const auto &item) -> nb::object { return nb::cast(item); }, value);
-  };
-
-  nb::class_<Parameters>(
+  nb::class_<Parameters> cls(
       m, "Parameters",
       "Named parameter store for parametric studies.\n\n"
-      "Stores values of type bool, int, float, str, or numpy\n"
+      "Stores values of type bool, int, float, str, or 2-D numpy\n"
       "array, keyed by string name. Used with Formulas to\n"
-      "propagate parameter changes to the thermal network.")
-      .def(nb::init<>(), "Create an empty Parameters store.")
+      "propagate parameter changes to the thermal network. A numpy\n"
+      "number, or an array of one number, is stored as that number.");
+
+  using Handle = Parameters::Parameter;
+  nb::class_<Handle>(cls, "Parameter",
+                     "One parameter of a store, whatever its name becomes. See "
+                     "Parameters.get_parameter_handle().")
+      .def("is_valid", &Handle::is_valid, "Whether the parameter still exists.")
+      .def("get_idx", &Handle::get_idx, "Its internal index, or None when it is not valid.")
+      .def("get_name", &Handle::get_name, "Its name now, or None when it is not valid.")
+      .def(
+          "get_value",
+          [](const Handle &self) -> nb::object {
+            const auto value = self.get_value();
+            return value.has_value() ? to_python(*value) : nb::none();
+          },
+          "Its value now, or None when it is not valid.")
+      .def(
+          "set_value",
+          [](Handle &self, const nb::object &value) { self.set_value(to_thermal_value(value)); },
+          "value"_a, "Update its value, as Parameters.set_parameter().")
+      .def("rename", &Handle::rename, "new_name"_a,
+           "Rename it, as Parameters.rename_parameter(). The handle stays valid.")
+      .def("remove", &Handle::remove,
+           "Remove it, as Parameters.remove_parameter(). The handle is not valid "
+           "any more.");
+
+  cls.def(nb::init<>(), "Create an empty Parameters store.")
       .def(
           "add_parameter",
-          [to_thermal_value](Parameters &self, const std::string &name,
-                             const nb::object &value) {
+          [](Parameters &self, const std::string &name, const nb::object &value) {
             self.add_parameter(name, to_thermal_value(value));
           },
           "name"_a, "value"_a,
@@ -211,14 +276,17 @@ inline void register_parameters(nb::module_ &m) {
            "Remove a parameter by name.")
       .def(
           "get_parameter",
-          [to_python](Parameters &self, const std::string &name) {
+          [](Parameters &self, const std::string &name) {
             return to_python(self.get_parameter(name));
           },
           "name"_a, "Get the current value of a parameter.")
+      .def("get_parameter_handle", &Parameters::get_parameter_handle, "name"_a,
+           nb::keep_alive<0, 1>(),
+           "A handle to one parameter, which follows it when it is renamed. It "
+           "is not valid when there is no parameter with this name.")
       .def(
           "set_parameter",
-          [to_thermal_value](Parameters &self, const std::string &name,
-                             const nb::object &value) {
+          [](Parameters &self, const std::string &name, const nb::object &value) {
             self.set_parameter(name, to_thermal_value(value));
           },
           "name"_a, "value"_a, "Update the value of an existing parameter.")
@@ -238,7 +306,7 @@ inline void register_parameters(nb::module_ &m) {
            "name"_a, "Check whether a parameter is marked as internal.")
       .def_prop_ro(
           "data",
-          [to_python](Parameters &self) {
+          [](Parameters &self) {
             nb::dict result;
             for (const auto &[key, value] : self.data()) {
               result[nb::cast(key)] = to_python(value);
@@ -697,7 +765,8 @@ inline void register_formulas(nb::module_ &m) {
             return values == nullptr ? std::nullopt : std::optional(*values);
           },
           "The derivatives of the last calculate_derivatives(), in the order of "
-          "parameter_dependencies; None for a formula without derivatives.")
+          "parameter_dependencies: empty before the first one, None for a "
+          "formula without derivatives.")
       .def(
           "clone",
           [](const Formula &self) {
@@ -736,12 +805,14 @@ inline void register_formulas(nb::module_ &m) {
       "insertion order. What it reads cannot be known, so it counts as reading "
       "every entity: it lists no dependencies, has no derivatives, and every "
       "formula after it may depend on its result. An exception it raises "
-      "reaches the caller of apply_formulas() or solve().")
+      "reaches the caller of apply_formulas() or solve(), and so does the "
+      "TypeError for a result that is no number.")
       .def(
           "__init__",
           [](CallableFormula *self, const Entity &entity, nb::callable function) {
             new (self) CallableFormula(
-                entity, FunctionCall{std::make_shared<StoredFunction>(std::move(function))});
+                entity, FunctionCall{std::make_shared<StoredFunction>(
+                            std::move(function), entity.string_representation())});
           },
           "entity"_a, "function"_a.sig("collections.abc.Callable[[], float]"),
           nb::keep_alive<1, 2>(), "A formula that runs a function for the entity.")
@@ -955,8 +1026,11 @@ inline void register_formulas(nb::module_ &m) {
            "parameters.")
       .def("associate", &Formulas::associate, "network"_a, "parameters"_a,
            "Associate this collection with a network and parameters store.")
-      .def_prop_ro("network", &Formulas::network, "The associated network, or None.")
+      .def_prop_ro("network", &Formulas::network,
+                   nb::sig("def network(self) -> pycanha_core.tmm.ThermalNetwork | None"),
+                   "The associated network, or None.")
       .def_prop_ro("parameters", &Formulas::parameters,
+                   nb::sig("def parameters(self) -> Parameters | None"),
                    "The associated parameters, or None.")
       .def("create_formula", &Formulas::create_formula, "entity"_a,
            "formula_string"_a, nb::keep_alive<0, 1>(), nb::keep_alive<0, 2>(),
@@ -994,7 +1068,8 @@ inline void register_formulas(nb::module_ &m) {
       .def(
           "add_callable_formula",
           [](Formulas &self, const Entity &entity, nb::callable function) {
-            auto stored = std::make_shared<StoredFunction>(std::move(function));
+            auto stored = std::make_shared<StoredFunction>(std::move(function),
+                                                           entity.string_representation());
             self.add_callable_formula(entity, FunctionCall{stored});
             HeldFunctions::instance().add(self, stored);
           },
@@ -1005,7 +1080,8 @@ inline void register_formulas(nb::module_ &m) {
       .def(
           "add_callable_formula",
           [](Formulas &self, std::string_view entity, nb::callable function) {
-            auto stored = std::make_shared<StoredFunction>(std::move(function));
+            auto stored =
+                std::make_shared<StoredFunction>(std::move(function), std::string(entity));
             self.add_callable_formula(entity, FunctionCall{stored});
             HeldFunctions::instance().add(self, stored);
           },

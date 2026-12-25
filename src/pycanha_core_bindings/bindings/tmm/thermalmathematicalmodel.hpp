@@ -459,8 +459,14 @@ inline void register_thermal_mathematical_model(nb::module_ &m) {
       .def(nb::init<ThermalMathematicalModel &>(), "model"_a,
            nb::keep_alive<1, 2>(),
            "Create a reader bound to a ThermalMathematicalModel.")
-      .def("read_tmd", &ESATANReader::read_tmd, "filepath"_a, nb::call_guard<pycanha::bindings::utils::LogDrainGuard>(),
-           "Read an ESATAN TMD file into the associated model.")
+      .def(
+          "read_tmd",
+          [](ESATANReader &self, const std::string &filepath) {
+            utils::read_tmd_file(filepath, [&] { self.read_tmd(filepath); });
+          },
+          "filepath"_a, nb::call_guard<pycanha::bindings::utils::LogDrainGuard>(),
+          "Read an ESATAN TMD file into the associated model. Raises RuntimeError for a "
+          "file that cannot be read.")
       .def_rw("verbose", &ESATANReader::verbose,
               "Enable verbose logging during file reading.");
 
@@ -664,10 +670,11 @@ inline void register_thermal_mathematical_model(nb::module_ &m) {
              bool verbose) {
             ESATANReader reader(self);
             reader.verbose = verbose;
-            reader.read_tmd(filepath);
+            utils::read_tmd_file(filepath, [&] { reader.read_tmd(filepath); });
           },
           "filepath"_a, "verbose"_a = false,
-          "Read an ESATAN TMD file into this model.")
+          "Read an ESATAN TMD file into this model. Raises RuntimeError for a file that "
+          "cannot be read.")
       .def_rw("callbacks_active", &ThermalMathematicalModel::callbacks_active,
               "Turns the user callbacks (C and Python) on or off. The model time "
               "and the formulas are updated in every callback regardless; the "

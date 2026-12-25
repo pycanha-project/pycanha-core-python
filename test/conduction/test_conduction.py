@@ -120,7 +120,7 @@ class TestDiagnostics:
 
         report = model.build_tmm_from_gmm()
         codes = [d.code for d in report.diagnostics]
-        assert cond.DiagnosticCode.MissingBulk in codes
+        assert cond.DiagnosticCode.MISSING_BULK in codes
         # The nodes still exist, they just carry no capacitance.
         assert report.nodes_created == 2
         assert report.conductors_created == 0
@@ -140,7 +140,7 @@ class TestDiagnostics:
 
     def test_diagnostic_code_name(self):
         assert (
-            cond.diagnostic_code_name(cond.DiagnosticCode.AxisSingularity)
+            cond.diagnostic_code_name(cond.DiagnosticCode.AXIS_SINGULARITY)
             == "AxisSingularity"
         )
 
@@ -201,7 +201,7 @@ class TestMeridianProfile:
     def test_a_rectangle_is_planar(self):
         profile = cond.profile_of(_unit_square())
         assert profile is not None
-        assert profile.kind == cond.MeridianProfile.Kind.Planar
+        assert profile.kind == cond.MeridianProfile.Kind.PLANAR
         assert profile.closes_ring is False
         # Planar is the degenerate rho == 1 case, where dir1 is a length.
         assert profile.rho(0.5) == pytest.approx(1.0)
@@ -219,7 +219,7 @@ class TestMeridianProfile:
         )
         profile = cond.profile_of(cylinder)
         assert profile is not None
-        assert profile.kind == cond.MeridianProfile.Kind.Cylinder
+        assert profile.kind == cond.MeridianProfile.Kind.CYLINDER
         assert profile.closes_ring is True
         # dir1 is the angle in radians for a surface of revolution.
         assert profile.dir1_extent == pytest.approx(2.0 * np.pi)
@@ -227,6 +227,23 @@ class TestMeridianProfile:
         # Phi spans the full height of the wall at radius 1.
         assert profile.potential(1.0) - profile.potential(0.0) == pytest.approx(2.0)
         assert profile.meridian_length(0.0, 1.0) == pytest.approx(2.0)
+
+    def test_a_profile_is_made_from_dimensions(self):
+        profile = cond.MeridianProfile
+        turn = 2.0 * np.pi
+        kinds = {
+            profile.Kind.PLANAR: profile.make_planar(dir1_length=1.0, dir2_length=3.0),
+            profile.Kind.DISC: profile.make_disc(turn, True, inner_radius=1.0, outer_radius=4.0),
+            profile.Kind.CYLINDER: profile.make_cylinder(turn, True, radius=2.0, height=3.0),
+            profile.Kind.CONE: profile.make_cone(turn, True, radius1=1.0, radius2=5.0, height=3.0),
+            profile.Kind.SPHERE: profile.make_sphere(
+                turn, True, radius=2.0, min_latitude=0.0, max_latitude=1.0
+            ),
+            profile.Kind.PARABOLOID: profile.make_paraboloid(turn, True, radius=1.0, height=1.0),
+        }
+        assert [made.kind for made in kinds.values()] == list(kinds)
+        lengths = [made.meridian_length(0.0, 1.0) for made in list(kinds.values())[:5]]
+        assert lengths == pytest.approx([3.0, 3.0, 3.0, 5.0, 2.0])
 
     def test_a_triangle_has_no_closed_form(self):
         triangle = gmm.Triangle(

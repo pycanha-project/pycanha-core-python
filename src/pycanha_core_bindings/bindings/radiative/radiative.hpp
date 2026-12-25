@@ -77,28 +77,26 @@ inline void register_radiative(nb::module_& m) {
   // ---- enums --------------------------------------------------------------
   nb::enum_<rad::PartKind>(m, "PartKind",
                            "Role of a part inside the raytraced scene.")
-      .value("Spacecraft", rad::PartKind::Spacecraft)
-      .value("Articulated", rad::PartKind::Articulated)
-      .value("CelestialBody", rad::PartKind::CelestialBody);
+      .value("SPACECRAFT", rad::PartKind::Spacecraft)
+      .value("ARTICULATED", rad::PartKind::Articulated)
+      .value("CELESTIAL_BODY", rad::PartKind::CelestialBody);
 
   nb::enum_<rad::Band>(m, "Band", "Named radiation band (data-model dimension).")
       .value("IR", rad::Band::IR)
-      .value("Solar", rad::Band::Solar);
+      .value("SOLAR", rad::Band::Solar);
 
   nb::enum_<rad::AccumLayout>(
       m, "AccumLayout",
       "Accumulator buffer layout. Both layouts yield bit-identical results for "
       "the same seed (cells accumulate as integers).")
-      .value("Dense", rad::AccumLayout::Dense,
+      .value("DENSE", rad::AccumLayout::Dense,
              "One Nf x Nf buffer, the fast path of small models. A device that "
-             "cannot hold it in one buffer works in blocks, as Tiled, with the "
+             "cannot hold it in one buffer works in blocks, as TILED, with the "
              "same result.")
-      .value("Tiled", rad::AccumLayout::Tiled,
+      .value("TILED", rad::AccumLayout::Tiled,
              "Blocks of tile_rows x Nf, made sparse on the CPU one by one: for "
              "large models.");
 
-  // Spelled NONE because `None` is a Python keyword; the other two keep their
-  // C++ spelling.
   nb::enum_<rad::TriangulationMode>(
       m, "TriangulationMode",
       "How the two independent Monte-Carlo estimates of a face pair are "
@@ -107,12 +105,12 @@ inline void register_radiative(nb::module_& m) {
              "Keep the forward estimate as traced. Nothing is combined, so the "
              "stored triangle is still two independent noisy numbers per pair "
              "— the mode to reach for when bisecting an assembly bug.")
-      .value("RayDensity", rad::TriangulationMode::RayDensity,
+      .value("RAY_DENSITY", rad::TriangulationMode::RayDensity,
              "Weight each direction by how densely it was sampled. exponent=1 "
              "is exactly inverse-variance weighting; the 0.4 default is the "
              "more aggressive empirical rule the reference implementation "
              "uses.")
-      .value("ConstrainedLeastSquares",
+      .value("CONSTRAINED_LEAST_SQUARES",
              rad::TriangulationMode::ConstrainedLeastSquares,
              "Impose reciprocity AND row closure together, instead of blending "
              "each pair and renormalizing afterwards (which partly undoes the "
@@ -292,7 +290,7 @@ inline void register_radiative(nb::module_& m) {
   nb::class_<rad::TriangulationConfig>(
       m, "TriangulationConfig",
       "How a matrix result reconciles the two directions of each face pair.")
-      .def(nb::init<>(), "Create the default (RayDensity, 0.4) configuration.")
+      .def(nb::init<>(), "Create the default (RAY_DENSITY, 0.4) configuration.")
       .def(
           "__init__",
           [](rad::TriangulationConfig* self, rad::TriangulationMode mode,
@@ -305,7 +303,7 @@ inline void register_radiative(nb::module_& m) {
       .def_rw("mode", &rad::TriangulationConfig::mode,
               "Which combination rule to apply.")
       .def_rw("exponent", &rad::TriangulationConfig::exponent,
-              "RayDensity only; must be > 0. 1.0 reduces the weight to "
+              "RAY_DENSITY only; must be > 0. 1.0 reduces the weight to "
               "inverse-variance weighting.")
       .def_rw("keep_full_matrix", &rad::TriangulationConfig::keep_full_matrix,
               "Also keep the raw, untriangulated matrix (both triangles) "
@@ -316,7 +314,7 @@ inline void register_radiative(nb::module_& m) {
       m, "AccumConfig",
       "Accumulator configuration: layout, tile height, readback sparsity "
       "threshold and triangulation rule.")
-      .def(nb::init<>(), "Create the default (Dense) configuration.")
+      .def(nb::init<>(), "Create the default (DENSE) configuration.")
       .def(
           "__init__",
           [](rad::AccumConfig* self, rad::AccumLayout layout,
@@ -331,7 +329,7 @@ inline void register_radiative(nb::module_& m) {
           "Build an accumulator configuration.")
       .def_rw("layout", &rad::AccumConfig::layout, "Dense or Tiled.")
       .def_rw("tile_rows", &rad::AccumConfig::tile_rows,
-              "Tiled only; row-block height (0 is invalid, must be set). A "
+              "TILED only; row-block height (0 is invalid, must be set). A "
               "device that cannot hold blocks of this height uses smaller "
               "ones.")
       .def_rw("sparse_threshold", &rad::AccumConfig::sparse_threshold,
@@ -553,8 +551,9 @@ inline void register_radiative(nb::module_& m) {
            "the same face_material mapping and activity.")
       .def("num_faces", &rad::RadiativeScene::num_faces,
            "Total faces (rows/cols of every result matrix).")
-      .def("materials", &rad::RadiativeScene::materials,
-           nb::rv_policy::reference_internal, "The scene's MaterialTable.")
+      .def("materials", &rad::RadiativeScene::materials, nb::rv_policy::copy,
+           "A copy of the scene's MaterialTable. Editing it changes no trace: "
+           "hand it to update_materials().")
       .def(
           "face_areas",
           [](const rad::RadiativeScene& self) {
@@ -578,7 +577,7 @@ inline void register_radiative(nb::module_& m) {
             new (self) rad::VfAccumulator(scene, config);
           },
           "scene"_a, "config"_a = rad::AccumConfig{}, nb::keep_alive<1, 2>(),
-          "Allocate an accumulator for `scene` (Dense by default).")
+          "Allocate an accumulator for `scene` (DENSE by default).")
       .def("reset", &rad::VfAccumulator::reset,
            "Clear all accumulated counts.")
       .def("result", &rad::VfAccumulator::result,
@@ -596,7 +595,7 @@ inline void register_radiative(nb::module_& m) {
           },
           "scene"_a, "band"_a, "config"_a = rad::AccumConfig{},
           nb::keep_alive<1, 2>(),
-          "Allocate an accumulator for `scene` in `band` (Dense by default).")
+          "Allocate an accumulator for `scene` in `band` (DENSE by default).")
       .def("reset", &rad::ExchangeAccumulator::reset,
            "Clear all accumulated energy.")
       .def("result", &rad::ExchangeAccumulator::result,
