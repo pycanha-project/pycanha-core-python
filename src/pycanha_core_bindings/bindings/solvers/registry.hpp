@@ -8,6 +8,7 @@
 #include <nanobind/stl/function.h>
 #include <nanobind/stl/shared_ptr.h>
 
+#include "bindings/utils/ownership.hpp"
 #include "pycanha-core/solvers/callback_registry.hpp"
 #include "pycanha-core/solvers/crank_nicolson.hpp"
 #include "pycanha-core/solvers/jacobian_propagation.hpp"
@@ -22,22 +23,13 @@ using namespace nanobind::literals; // NOLINT(build/namespaces)
 
 namespace pycanha::bindings::solvers {
 
-// CallbackRegistry stores Python callables inside C++ std::function members,
-// holding strong references that Python's cyclic garbage collector cannot
-// see. A callback that refers back to the registry (or its model) creates an
-// uncollectable cycle that would leak until interpreter shutdown. These GC
-// hooks expose (tp_traverse) and release (tp_clear) those hidden references
-// so such cycles are collected normally.
-inline int callback_registry_tp_traverse(PyObject *self, visitproc visit, void *arg) {
-  Py_VISIT(Py_TYPE(self));
-  if (!nb::inst_ready(self)) {
-    return 0;
-  }
-  auto *registry = nb::inst_ptr<pycanha::CallbackRegistry>(self);
+// Report and release the functions a CallbackRegistry stores. It belongs to its
+// ThermalModel, which reports them (see ownership.hpp).
+inline int visit_callbacks(pycanha::CallbackRegistry &registry, visitproc visit, void *arg) {
   using FunctionCaster =
       nb::detail::type_caster<std::function<void(pycanha::CallbackContext &)>>;
   for (const std::function<void(pycanha::CallbackContext &)> *slot :
-       {&registry->solver_loop, &registry->time_change, &registry->after_timestep}) {
+       {&registry.solver_loop, &registry.time_change, &registry.after_timestep}) {
     if (const auto *wrapper = slot->target<FunctionCaster::pyfunc_wrapper_t>()) {
       Py_VISIT(wrapper->f);
     }
@@ -45,20 +37,17 @@ inline int callback_registry_tp_traverse(PyObject *self, visitproc visit, void *
   return 0;
 }
 
-inline int callback_registry_tp_clear(PyObject *self) {
-  if (!nb::inst_ready(self)) {
-    return 0;
-  }
-  auto *registry = nb::inst_ptr<pycanha::CallbackRegistry>(self);
-  registry->solver_loop = {};
-  registry->time_change = {};
-  registry->after_timestep = {};
-  return 0;
+inline void clear_callbacks(pycanha::CallbackRegistry &registry) {
+  registry.solver_loop = {};
+  registry.time_change = {};
+  registry.after_timestep = {};
 }
 
 inline PyType_Slot callback_registry_gc_slots[] = {
-    {Py_tp_traverse, reinterpret_cast<void *>(callback_registry_tp_traverse)},
-    {Py_tp_clear, reinterpret_cast<void *>(callback_registry_tp_clear)},
+    {Py_tp_traverse,
+     reinterpret_cast<void *>(utils::traverse<pycanha::CallbackRegistry, visit_callbacks>)},
+    {Py_tp_clear,
+     reinterpret_cast<void *>(utils::clear<pycanha::CallbackRegistry, clear_callbacks>)},
     {0, nullptr}};
 
 inline void register_registry(nb::module_ &m) {
@@ -111,9 +100,10 @@ inline void register_registry(nb::module_ &m) {
           nb::rv_policy::reference_internal, "The sensitivity solvers.")
       .def_prop_ro(
           "tmm",
-          [](const SolverRegistry &self) -> std::shared_ptr<ThermalMathematicalModel> {
-            return self.tmm_ptr();
+          [](const SolverRegistry &self) -> ThermalMathematicalModel & {
+            return *self.tmm_ptr();
           },
+          nb::rv_policy::reference, nb::call_policy<utils::KeepOwner<ThermalMathematicalModel>>(),
           "The model the solvers work on.");
 }
 
@@ -125,14 +115,17 @@ inline void register_callbacks(nb::module_ &m) {
   using pycanha::solvers::Solver;
 
   nb::class_<CallbackContext>(m, "CallbackContext",
-                              "Callback execution context for model-owned callbacks.")
+                              "What a callback receives: the model, the solver and the "
+                              "time of the solve that runs it. It is valid only during "
+                              "the callback; keep the model or the solver, not the "
+                              "context.")
       .def_prop_ro(
           "tm", [](CallbackContext &self) -> ThermalModel & { return self.tm(); },
           nb::rv_policy::reference_internal, "Reference to the owning ThermalModel.")
       .def_prop_ro(
           "tmm",
           [](CallbackContext &self) -> ThermalMathematicalModel & { return self.tmm(); },
-          nb::rv_policy::reference_internal,
+          nb::rv_policy::reference, nb::call_policy<utils::KeepOwner<ThermalMathematicalModel>>(),
           "Reference to the owning ThermalMathematicalModel.")
       .def_prop_ro(
           "solver", [](CallbackContext &self) -> Solver & { return self.solver(); },

@@ -140,6 +140,14 @@ Enumerations
    :members:
    :undoc-members:
 
+.. autoclass:: RelaxationMode
+   :members:
+   :undoc-members:
+
+.. autoclass:: CapacityScheme
+   :members:
+   :undoc-members:
+
 .. autoclass:: Mutability
    :members:
    :undoc-members:
@@ -215,6 +223,31 @@ Report and memory
 .. autofunction:: format_bytes
 
 .. autofunction:: parse_memory_size
+
+Couplings that follow the temperature
+-------------------------------------
+
+A retracer writes the radiative couplings again while a solver iterates.
+:class:`pycanha_core.radiative.RadiativeRetracer` traces them on the GPU. A
+class of your own derives from :class:`Retracer`.
+
+.. code-block:: python
+
+   retracer.initialize()  # before the solver's
+   solver.set_retracer(retracer)
+   solver.initialize()
+   solver.solve()
+   print(solver.report().retraces)
+
+.. autoclass:: Retracer
+   :members:
+   :special-members: __init__
+   :exclude-members: __dict__, __weakref__, __module__
+
+.. autoclass:: RetracerCounters
+   :members:
+   :special-members: __init__
+   :exclude-members: __dict__, __weakref__, __module__
 
 Registry and callbacks
 ----------------------

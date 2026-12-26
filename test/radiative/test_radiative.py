@@ -57,13 +57,12 @@ class TestModuleSurface:
             assert isinstance(info.index, int)
 
     def test_enums_present(self):
-        assert rad.PartKind.Spacecraft != rad.PartKind.CelestialBody
-        assert rad.PartKind.Articulated is not None
-        assert rad.Band.IR != rad.Band.Solar
-        assert rad.AccumLayout.Dense != rad.AccumLayout.Tiled
-        # NONE rather than None: the C++ enumerator's name is a Python keyword.
-        assert rad.TriangulationMode.NONE != rad.TriangulationMode.RayDensity
-        assert rad.TriangulationMode.ConstrainedLeastSquares is not None
+        assert rad.PartKind.SPACECRAFT != rad.PartKind.CELESTIAL_BODY
+        assert rad.PartKind.ARTICULATED is not None
+        assert rad.Band.IR != rad.Band.SOLAR
+        assert rad.AccumLayout.DENSE != rad.AccumLayout.TILED
+        assert rad.TriangulationMode.NONE != rad.TriangulationMode.RAY_DENSITY
+        assert rad.TriangulationMode.CONSTRAINED_LEAST_SQUARES is not None
 
     def test_virtual_bucket_column_constants(self):
         # Every matrix result appends these columns after the real faces.
@@ -121,25 +120,25 @@ class TestValueTypes:
         assert sun.irradiance == 1322.0
 
     def test_accum_config(self):
-        c = rad.AccumConfig(layout=rad.AccumLayout.Tiled, tile_rows=64)
-        assert c.layout == rad.AccumLayout.Tiled
+        c = rad.AccumConfig(layout=rad.AccumLayout.TILED, tile_rows=64)
+        assert c.layout == rad.AccumLayout.TILED
         assert c.tile_rows == 64
         # The default triangulation travels with a default-built config.
-        assert c.triangulation.mode == rad.TriangulationMode.RayDensity
+        assert c.triangulation.mode == rad.TriangulationMode.RAY_DENSITY
 
     def test_triangulation_config_defaults(self):
         t = rad.TriangulationConfig()
-        assert t.mode == rad.TriangulationMode.RayDensity
+        assert t.mode == rad.TriangulationMode.RAY_DENSITY
         assert t.exponent == pytest.approx(0.4)
         assert t.keep_full_matrix is False
 
     def test_triangulation_config_travels_into_accum_config(self):
         t = rad.TriangulationConfig(
-            mode=rad.TriangulationMode.ConstrainedLeastSquares,
+            mode=rad.TriangulationMode.CONSTRAINED_LEAST_SQUARES,
             keep_full_matrix=True,
         )
         c = rad.AccumConfig(triangulation=t)
-        assert c.triangulation.mode == rad.TriangulationMode.ConstrainedLeastSquares
+        assert c.triangulation.mode == rad.TriangulationMode.CONSTRAINED_LEAST_SQUARES
         assert c.triangulation.keep_full_matrix is True
         c.triangulation = rad.TriangulationConfig(exponent=1.0)
         assert c.triangulation.exponent == pytest.approx(1.0)
@@ -515,7 +514,7 @@ class TestViewFactorEndToEnd:
 
         tiled = rad.estimate_memory(
             scene,
-            rad.AccumConfig(layout=rad.AccumLayout.Tiled, tile_rows=1),
+            rad.AccumConfig(layout=rad.AccumLayout.TILED, tile_rows=1),
         )
         assert tiled.host_bytes_block == tiled.gpu_bytes_per_tile_row
 
@@ -537,6 +536,14 @@ class TestViewFactorEndToEnd:
         np.testing.assert_allclose(
             np.asarray(scene.materials().properties)[:, 0], 0.5
         )
+
+    def test_materials_is_a_copy(self):
+        model = _build_panel_model()
+        scene = rad.RadiativeScene(rad.Device.create(), model.mesh_parts(), model.material_table())
+        table = scene.materials()
+        before = np.array(table.properties)
+        table.properties = np.zeros_like(before)
+        np.testing.assert_array_equal(scene.materials().properties, before)
 
 
 @pytest.mark.skipif(
@@ -584,7 +591,7 @@ class TestExchangeEndToEnd:
         scene = rad.RadiativeScene(
             device, model.mesh_parts(), model.material_table()
         )
-        acc = rad.ExchangeAccumulator(scene, rad.Band.Solar)
+        acc = rad.ExchangeAccumulator(scene, rad.Band.SOLAR)
         scene.accumulate_exchange(
             acc, rad.TraceSettings(rays_per_face=256, seed=0)
         )

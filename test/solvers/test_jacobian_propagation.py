@@ -72,7 +72,7 @@ class TestJacobianPropagation:
         assert model.thermal_data.models.has_model("jacobian_propagation")
         check_reference(solver)
         solver.deinitialize()
-        assert solver.initialized is False
+        assert solver.is_initialized() is False
 
     @pytest.mark.parametrize("factorization", RADIATIVE_FACTORIZATIONS)
     @pytest.mark.parametrize("config", CONFIGURATIONS)

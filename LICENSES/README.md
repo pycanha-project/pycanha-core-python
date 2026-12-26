@@ -9,7 +9,7 @@ license files, copied unmodified.
 
 | Component | Version | License | Files |
 |---|---|---|---|
-| [pycanha-core](https://github.com/pycanha-project/pycanha-core) and the libraries compiled into it | 0.24 | MIT, plus the licenses listed in its own index | [pycanha-core/](pycanha-core/) ([index](pycanha-core/README.md)) |
+| [pycanha-core](https://github.com/pycanha-project/pycanha-core) and the libraries compiled into it | 0.25 | MIT, plus the licenses listed in its own index | [pycanha-core/](pycanha-core/) ([index](pycanha-core/README.md)) |
 | [nanobind](https://github.com/wjakob/nanobind) | 3.1.0 | BSD-3-Clause | [nanobind/](nanobind/) |
 | [robin-map](https://github.com/Tessil/robin-map) (bundled in nanobind) | the copy in nanobind 3.1.0 | MIT | [robin-map/](robin-map/) |
 

@@ -104,16 +104,13 @@ class TestThermalMathematicalModel:
         tmm = ThermalMathematicalModel("m")
         assert isinstance(tmm.callbacks_active, bool)
         assert isinstance(tmm.python_callbacks_active, bool)
-        assert isinstance(tmm.internal_callbacks_active, bool)
 
     def test_callback_flags_settable(self):
         tmm = ThermalMathematicalModel("m")
         tmm.callbacks_active = True
         tmm.python_callbacks_active = True
-        tmm.internal_callbacks_active = True
         assert tmm.callbacks_active is True
         assert tmm.python_callbacks_active is True
-        assert tmm.internal_callbacks_active is True
 
     def test_python_callback_assignment(self):
         tmm = ThermalMathematicalModel("m")

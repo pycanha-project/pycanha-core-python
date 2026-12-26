@@ -58,7 +58,7 @@ class TestLifecycle:
         solver = CrankNicolson(basic_tmm)
         assert solver.name == "CrankNicolson"
         assert solver.solver_type == solvers.SolverType.CRANK_NICOLSON
-        assert solver.initialized is False
+        assert solver.is_initialized() is False
 
     def test_registry_returns_one_solver(self, basic_tm):
         solver = basic_tm.solvers.transient.crank_nicolson
@@ -92,10 +92,10 @@ class TestLifecycle:
 
     def test_full_lifecycle(self, basic_tmm):
         solver = run(basic_tmm)
-        assert solver.initialized is True
+        assert solver.is_initialized() is True
         assert solver.converged is True
         solver.deinitialize()
-        assert solver.initialized is False
+        assert solver.is_initialized() is False
 
 
 class TestOutput:

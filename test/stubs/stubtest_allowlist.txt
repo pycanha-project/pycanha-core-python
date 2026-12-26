@@ -13,6 +13,7 @@ pycanha_core(\.[a-z_]+)*\.[a-z][a-z0-9_]*
 
 # Static methods are nanobind function objects too, stored on the class
 # without a staticmethod wrapper.
+pycanha_core\.conduction\.MeridianProfile\.make_[a-z]+
 pycanha_core\.gmm\.Color\.get_rgb_from_color_palette
 pycanha_core\.gmm\.CoordinateTransformation\.from_euler
 pycanha_core\.gmm\.CoordinateTransformation\.from_rotation
@@ -23,6 +24,7 @@ pycanha_core\.parameters\.Entity\.capacity
 pycanha_core\.parameters\.Entity\.conductive
 pycanha_core\.parameters\.Entity\.earth_ir
 pycanha_core\.parameters\.Entity\.from_internal_symbol
+pycanha_core\.parameters\.Entity\.from_keys
 pycanha_core\.parameters\.Entity\.from_string
 pycanha_core\.parameters\.Entity\.gl
 pycanha_core\.parameters\.Entity\.gr
@@ -40,6 +42,7 @@ pycanha_core\.parameters\.Entity\.t
 pycanha_core\.parameters\.Entity\.temperature
 pycanha_core\.radiative\.Device\.create
 pycanha_core\.solvers\.Settings\.from_dict
+pycanha_core\.tmm\.SubmodelRegistry\.normalize
 
 # A class without a bound constructor gets nanobind's __init__, which takes
 # (*args, **kwargs) and refuses every call; its stub declares none.

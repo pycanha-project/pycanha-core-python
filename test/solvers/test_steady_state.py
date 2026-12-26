@@ -40,7 +40,7 @@ class TestLifecycle:
         solver = SteadyState(basic_tmm)
         assert solver.name == "SteadyState"
         assert solver.solver_type == solvers.SolverType.STEADY_STATE
-        assert solver.initialized is False
+        assert solver.is_initialized() is False
         assert solver.converged is False
         assert isinstance(solver, solvers.Solver)
 
@@ -51,10 +51,10 @@ class TestLifecycle:
 
     def test_full_lifecycle(self, basic_tmm):
         solver = solve(basic_tmm)
-        assert solver.initialized is True
+        assert solver.is_initialized() is True
         assert solver.converged is True
         solver.deinitialize()
-        assert solver.initialized is False
+        assert solver.is_initialized() is False
 
     def test_solve_before_initialize_logs_an_error_and_does_nothing(self, basic_tmm, caplog):
         before = temperatures(basic_tmm, BASIC_DIFFUSIVE)

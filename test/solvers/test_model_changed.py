@@ -1,7 +1,10 @@
 """Solvers refuse a model whose structure changed since initialize()."""
 
+import numpy as np
 import pycanha_core as pcc
 import pytest
+
+from .models import make_jacobian_tmm
 
 solvers = pcc.solvers
 ModelChangedError = solvers.ModelChangedError
@@ -79,3 +82,74 @@ def test_a_coupling_added_in_the_after_timestep_callback_raises(basic_tm):
     with pytest.raises(ModelChangedError, match="callback"):
         solver.solve()
     assert solver.report().status == solvers.SolveStatus.FAILED
+
+
+class TestFormulasAfterInitialize:
+    @pytest.fixture
+    def model(self, basic_tmm):
+        basic_tmm.parameters.add_parameter("power", 5.0)
+        basic_tmm.formulas.add_formula("QI10", "power")
+        basic_tmm.formulas.add_formula("QI20", "QI10 + 1")
+        return basic_tmm
+
+    @pytest.fixture
+    def solver(self, model):
+        solver = solvers.steady.SteadyState(model)
+        solver.max_iterations = 100
+        solver.initialize()
+        return solver
+
+    def test_an_added_or_removed_formula_needs_no_initialize(self, model, solver):
+        model.formulas.add_formula("QI25", "2 * power")
+        assert solver.is_initialized()
+        solver.solve()
+        assert model.nodes.get_qi(25) == 10.0
+        model.formulas.remove_formula("QI25")
+        model.nodes.set_qi(25, 1.0)
+        solver.solve()
+        assert model.nodes.get_qi(25) == 1.0
+
+    @pytest.mark.parametrize("change", ["formula moved", "parameter added", "table added"])
+    def test_other_changes_do(self, model, solver, change):
+        if change == "formula moved":
+            assert model.formulas.move_formula_to_end("QI10")
+        elif change == "parameter added":
+            model.parameters.add_parameter("other", 1.0)
+        else:
+            model.parameters.add_table("k", pcc.tmm.LookupTable1D(np.array([0.0, 1.0]), np.array([1.0, 2.0])))
+        assert not solver.is_initialized()
+        with pytest.raises(ModelChangedError, match="initialize"):
+            solver.solve()
+        solver.initialize()
+        solver.solve()
+        assert model.nodes.get_qi(10) == 5.0
+
+    def test_a_callback_may_add_a_formula(self, basic_tm):
+        tmm = basic_tm.tmm
+        added = []
+
+        def solver_loop(context):
+            if not added:
+                added.append(True)
+                context.tmm.formulas.add_formula("QI25", 15.0)
+
+        basic_tm.callbacks.solver_loop = solver_loop
+        solver = basic_tm.solvers.steady.steady_state
+        solver.max_iterations = 100
+        solver.initialize()
+        solver.solve()
+        assert tmm.nodes.get_qi(25) == 15.0
+
+
+def test_the_jacobian_solver_refuses_any_change_of_the_formulas():
+    model = make_jacobian_tmm()
+    solver = solvers.sensitivity.JacobianPropagation(model)
+    solver.set_simulation_time(0.0, 1.0, 0.1, 0.5)
+    solver.initialize()
+    model.formulas.add_formula("QI1", 2.0)
+    assert not solver.is_initialized()
+    with pytest.raises(ModelChangedError):
+        solver.solve()
+    solver.initialize()
+    solver.solve()
+    assert solver.converged

@@ -115,6 +115,16 @@ class TestThermalNetwork:
             0.5
         )
 
+    def test_matrices_are_those_of_the_couplings(self):
+        network, *_ = make_flow_network()
+        for matrices, couplings in (
+            (network.conductive_matrices(), network.conductive_couplings),
+            (network.radiative_matrices(), network.radiative_couplings),
+        ):
+            assert matrices.num_nodes == network.nodes.num_nodes
+            stored = couplings.matrices().sparse_dd_copy()
+            assert (matrices.sparse_dd_copy() != stored).nnz == 0
+
     def test_nodes_property_reference(self):
         """nodes property should return a reference to the same underlying object."""
         network = ThermalNetwork()

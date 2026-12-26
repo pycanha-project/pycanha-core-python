@@ -15,22 +15,18 @@ compiler.version = 195
 os = Windows
 
 [tool_requires]
-# hdf5's recipe caps CMake to < 4 (cmake/[>=3.18 <4]), but the
-# "Visual Studio 18 2026" generator was only added in CMake 4.2. Build hdf5
-# with Ninja (its own cmake + MSVC via vcvars). Scoped to hdf5 only; pycanha-core
-# and the bindings keep using the Visual Studio generator and just link hdf5's
-# artifacts. Mirrors the same pin in pycanha-core's windows-msvc2026-amd64 profile.
-hdf5/*: ninja/[>=1.11]
 # spirv-tools (pulled in by the raytracing option as a build-time spirv-val
-# check) has the same CMake-<4 cap, so it can't emit the VS2026 generator
-# either. Build it with Ninja too; scoped to spirv-tools only.
+# check) is built with Ninja, because conan's tool-require cmake may be older
+# than 4.2, the first version that knows the "Visual Studio 18 2026" generator.
+# Scoped to spirv-tools only; pycanha-core and the bindings keep using the
+# Visual Studio generator. Mirrors the same pin in pycanha-core's
+# windows-msvc2026-amd64 profile.
 spirv-tools/*: ninja/[>=1.11]
 # vulkan-loader (built standalone by the CI to provide vulkan-1.dll for the
-# lavapipe test run on the GPU-less Windows runner) has the same CMake-<4 cap.
+# lavapipe test run on the GPU-less Windows runner) has the same generator gap.
 vulkan-loader/*: ninja/[>=1.11]
 
 [conf]
-hdf5/*:tools.cmake.cmaketoolchain:generator=Ninja
 spirv-tools/*:tools.cmake.cmaketoolchain:generator=Ninja
 vulkan-loader/*:tools.cmake.cmaketoolchain:generator=Ninja
 

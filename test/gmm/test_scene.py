@@ -125,6 +125,16 @@ class TestUvMesherAndOps:
         # Rectangle surface area is 2.0 (2 x 1); the triangle areas sum to it.
         assert float(np.sum(areas)) == pytest.approx(2.0, rel=1e-6)
 
+    def test_mesh_ops_face_areas(self):
+        mesh = gmm.UvMesher().mesh(
+            _rectangle(), gmm.ThermalMesh([0.0, 0.25, 1.0], [0.0, 1.0]), gmm.MeshOptions()
+        )
+        for precision in (mesh, mesh.astype_float32()):
+            areas = gmm.compute_face_areas(precision)
+            assert areas.shape == (mesh.nf(),)
+            total = gmm.compute_areas(precision).sum()
+            np.testing.assert_allclose(areas, np.repeat([0.25, 0.75], 2) * total, rtol=1e-6)
+
     def test_mesh_ops_bounding_box(self):
         item = gmm.GeometryItem("panel", _rectangle(), gmm.ThermalMesh())
         bbox_min, bbox_max = gmm.bounding_box(item.mesh)

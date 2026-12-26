@@ -130,3 +130,42 @@ class TestThermalData:
 
         np.testing.assert_allclose(series.times, [0.0, 1.0, 2.0])
         np.testing.assert_allclose(series.values[:, 0], [10.0, 20.0, 30.0])
+
+
+class TestReadOnlyViews:
+    def test_a_table_is_not_written_through_its_views(self):
+        x, y = np.array([0.0, 1.0, 2.0]), np.array([5.0, 6.0, 7.0])
+        for table in (
+            pcc.tmm.LookupTable1D(x, y),
+            LookupTableVec1D(x, np.column_stack([y, 2.0 * y])),
+        ):
+            for name in ("x", "y"):
+                view = getattr(table, name)
+                assert view.base is not None
+                assert not view.flags.writeable
+            np.testing.assert_array_equal(table.x, x)
+
+    def test_the_character_values_must_fill_the_constants(self):
+        constants = pcc.tmm.NamedConstants()
+        constants.set_char_storage(4, b"")
+        assert constants.char_width == 4
+        with pytest.raises(ValueError, match="take 0"):
+            constants.set_char_storage(4, b"text")
+
+
+class TestUnreadableTmdFile:
+    @pytest.fixture
+    def path(self, tmp_path):
+        path = tmp_path / "model.TMD"
+        path.write_bytes(b"not a model")
+        return str(path)
+
+    def test_every_reader_names_the_file(self, path):
+        model = pcc.tmm.ThermalMathematicalModel("model")
+        for read in (
+            lambda: model.read_tmd(path),
+            lambda: pcc.tmm.ESATANReader(model).read_tmd(path),
+            lambda: pcc.tmm.read_tmd_transient(path, model.thermal_data, "run"),
+        ):
+            with pytest.raises(RuntimeError, match="model.TMD"):
+                read()

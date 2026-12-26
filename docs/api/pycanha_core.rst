@@ -14,7 +14,7 @@ Utilities
 
 .. autodata:: __version__
 
-   The installed ``pycanha-core`` distribution version, e.g. ``"0.24.0"``.
+   The installed ``pycanha-core`` distribution version, e.g. ``"0.25.0"``.
 
 .. autodata:: MKL_ENABLED
 
@@ -26,6 +26,24 @@ Utilities
    Whether the extension is built with Apple Accelerate (the ACCELERATE solver
    backend, which also needs macOS 15.5 or newer: see
    :func:`pycanha_core.solvers.accelerate_available`).
+
+Threads
+-------
+
+Two counts for the whole process: one for the solvers and the formulas, one for
+everything else.
+
+.. autofunction:: solver_threads
+
+.. autofunction:: application_threads
+
+.. autofunction:: set_threads
+
+.. autofunction:: set_solver_threads
+
+.. autofunction:: set_application_threads
+
+.. autofunction:: physical_cores
 
 Convenience exports
 -------------------

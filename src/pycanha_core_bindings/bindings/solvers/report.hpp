@@ -12,6 +12,7 @@
 #include <nanobind/stl/vector.h>
 
 #include "bindings/solvers/settings.hpp"
+#include "bindings/tmm/submodels.hpp"
 #include "pycanha-core/solvers/model_changed_error.hpp"
 #include "pycanha-core/solvers/report.hpp"
 
@@ -70,7 +71,10 @@ inline void register_report(nb::module_ &m) {
       .def_ro("iterations", &NonConvergedStep::iterations, "Iterations done.")
       .def_ro("max_dT", &NonConvergedStep::max_dT,
               "Largest change of the last iteration [K].")
-      .def_ro("node", &NonConvergedStep::node, "Node number with that change.");
+      .def_ro("node", &NonConvergedStep::node, "Node number with that change.")
+      .def_ro("submodel", &NonConvergedStep::submodel, "Submodel id of that node.")
+      .def_ro("submodel_name", &NonConvergedStep::submodel_name,
+              "Name of that submodel at the time of the solve; \"root\" for ROOT.");
 
   nb::class_<SolverReport> report(
       m, "SolverReport",
@@ -100,11 +104,25 @@ inline void register_report(nb::module_ &m) {
               "which stops on the residual without the factors, and long "
               "transients, where it adds up over the steps, can leave a few times "
               "more. Rounding errors, the same as a direct solve's, come on top.")
+      .def_ro("min_relaxation", &SolverReport::min_relaxation,
+              "Smallest relaxation factor an iteration used (see the setting "
+              "relaxation); 1 when every iteration took the whole change. A "
+              "small factor means the loops needed strong damping to converge.")
+      .def_ro("last_relaxation", &SolverReport::last_relaxation,
+              "Factor of the last iteration that did not take the whole change.")
       .def_ro("factorizations", &SolverReport::factorizations,
               "Numerical factorizations.")
       .def_ro("solves", &SolverReport::solves,
               "Linear solves; those beyond the factorizations used existing or "
               "earlier factors.")
+      .def_ro("retraces", &SolverReport::retraces,
+              "With a retracer: the traces it made during the solve.")
+      .def_ro("overflow_couplings", &SolverReport::overflow_couplings,
+              "With a retracer: the couplings of its last trace that are not "
+              "stored in the model and were carried as an internal load.")
+      .def_ro("overflow_share", &SolverReport::overflow_share,
+              "Their sum over the sum of every coupling of that trace "
+              "[m^2/m^2].")
       .def_ro("initialize_time", &SolverReport::initialize_time,
               "Wall time of initialize() [s].")
       .def_ro("solve_time", &SolverReport::solve_time, "Wall time of solve() [s].")
@@ -122,18 +140,23 @@ inline void register_report(nb::module_ &m) {
                    "Fraction of the solves done without a new factorization.")
       .def("to_dict", &SolverReport::to_dict,
            "Flat: the non-converged list as parallel lists (\"nonconverged.step\", "
-           "\"nonconverged.time\", ...), memory as \"memory.factors\", ...")
+           "\"nonconverged.time\", ..., \"nonconverged.submodel\" with the "
+           "submodel names), memory as \"memory.factors\", ...")
       .def("__str__", &SolverReport::to_string, "The report as text.");
 
   nb::exception<ModelChangedError>(
       m, "ModelChangedError", PyExc_RuntimeError)
       .attr("__doc__") =
-      "Raised by a solver when the model's nodes or coupling patterns changed "
-      "after initialize(): nodes added, removed, retyped or reordered, or "
-      "couplings inserted or removed. The solver's sizes, matrix patterns and "
-      "index tables were built for the old structure, so it refuses to go on; "
-      "call initialize() again. New values of existing couplings, capacities, "
-      "loads or temperatures are not structural and never raise it.";
+      "Raised by a solver when the model changed after initialize() in a way "
+      "that needs another one: nodes added, removed, retyped or reordered; "
+      "couplings inserted or removed; a parameter or a table added, removed or "
+      "resized; a formula moved, or added with a target or an input that does "
+      "not exist. JacobianPropagation raises it for any formula added, removed "
+      "or moved. A radiative retracer raises it for a change of what its own "
+      "initialize() read.\n\n"
+      "What the solver built was made for the old model, so it refuses to go "
+      "on; call initialize() again. New values of existing couplings, "
+      "capacities, loads, temperatures or parameters never raise it.";
 }
 
 } // namespace pycanha::bindings::solvers

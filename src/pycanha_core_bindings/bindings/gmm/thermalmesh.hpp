@@ -14,21 +14,22 @@ using namespace pycanha::gmm;
 
 // Per-primitive thermal discretization: the two UV cut vectors, the two
 // per-physics active-side selectors, plus per-side (front = side1, back =
-// side2) thickness, color, bulk/optical material, and the four int32 fields
+// side2) thickness, color, bulk/optical material, and the four node number fields
 // driving face -> tmm-node assignment.
 // Validation is enforced in the C++ setters (invalid state throws).
 
 inline void ActiveSide_b(nb::module_& m) {
   nb::enum_<ActiveSide>(
       m, "ActiveSide",
-      "Which sides of a shell take part in one physics. The four states are "
-      "STEP-TAS's mgm_active_side_type; a ThermalMesh carries one selector "
-      "for radiation and one for conduction, which together span ESATAN's "
-      "Active / Inactive / Radiative / Conductive activity values.")
+      "Which sides of a shell take part in one physics. A ThermalMesh carries "
+      "one selector for radiation and one for conduction, so a side can "
+      "radiate, conduct, do both or do neither.")
       .value("NONE", ActiveSide::None, "Neither side.")
       .value("SIDE1", ActiveSide::Side1, "Front side only.")
       .value("SIDE2", ActiveSide::Side2, "Back side only.")
       .value("BOTH", ActiveSide::Both, "Both sides.");
+  m.def("active_side_includes", &active_side_includes, "sides"_a, "side"_a,
+        "Whether side 1 or 2 is one of `sides`; False for any other side.");
 }
 
 inline void ThermalMesh_b(nb::module_& m) {
@@ -94,19 +95,27 @@ inline void ThermalMesh_b(nb::module_& m) {
       .def_prop_rw("side2_color", &ThermalMesh::get_side2_color,
                    &ThermalMesh::set_side2_color, "Back-side color.")
       // --- Per-side bulk material (nullable / None) ---
-      .def_prop_rw("side1_material", &ThermalMesh::get_side1_material,
-                   &ThermalMesh::set_side1_material,
-                   "Front-side bulk material (None if unassigned).")
-      .def_prop_rw("side2_material", &ThermalMesh::get_side2_material,
-                   &ThermalMesh::set_side2_material,
-                   "Back-side bulk material (None if unassigned).")
+      .def_prop_rw(
+          "side1_material", &ThermalMesh::get_side1_material, &ThermalMesh::set_side1_material,
+          nb::for_getter(nb::sig("def side1_material(self) -> BulkMaterial | None")),
+          nb::for_setter(nb::arg("material").none()),
+          "Front-side bulk material (None if unassigned).")
+      .def_prop_rw(
+          "side2_material", &ThermalMesh::get_side2_material, &ThermalMesh::set_side2_material,
+          nb::for_getter(nb::sig("def side2_material(self) -> BulkMaterial | None")),
+          nb::for_setter(nb::arg("material").none()),
+          "Back-side bulk material (None if unassigned).")
       // --- Per-side optical material (nullable / None) ---
-      .def_prop_rw("side1_optical", &ThermalMesh::get_side1_optical,
-                   &ThermalMesh::set_side1_optical,
-                   "Front-side optical material (None if unassigned).")
-      .def_prop_rw("side2_optical", &ThermalMesh::get_side2_optical,
-                   &ThermalMesh::set_side2_optical,
-                   "Back-side optical material (None if unassigned).")
+      .def_prop_rw(
+          "side1_optical", &ThermalMesh::get_side1_optical, &ThermalMesh::set_side1_optical,
+          nb::for_getter(nb::sig("def side1_optical(self) -> OpticalMaterial | None")),
+          nb::for_setter(nb::arg("optical").none()),
+          "Front-side optical material (None if unassigned).")
+      .def_prop_rw(
+          "side2_optical", &ThermalMesh::get_side2_optical, &ThermalMesh::set_side2_optical,
+          nb::for_getter(nb::sig("def side2_optical(self) -> OpticalMaterial | None")),
+          nb::for_setter(nb::arg("optical").none()),
+          "Back-side optical material (None if unassigned).")
       // --- Per-side tmm-node assignment ---
       .def_prop_rw("node1_start", &ThermalMesh::get_node1_start,
                    &ThermalMesh::set_node1_start,

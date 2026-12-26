@@ -15,6 +15,7 @@
 #include <nanobind/stl/string_view.h>
 
 #include "bindings/solvers/report.hpp"
+#include "bindings/solvers/retracer.hpp"
 #include "bindings/solvers/settings.hpp"
 #include "bindings/utils/logger.hpp"
 #include "pycanha-core/solvers/settings.hpp"
@@ -145,6 +146,8 @@ void add_setting_attributes(Cls &cls, pycanha::solvers::SolverType type) {
   using pycanha::solvers::Settings;
   add_setting_attribute<&Settings::tolerance>(cls, "tolerance", type);
   add_setting_attribute<&Settings::max_iterations>(cls, "max_iterations", type);
+  add_setting_attribute<&Settings::relaxation>(cls, "relaxation", type);
+  add_setting_attribute<&Settings::relaxation_mode>(cls, "relaxation_mode", type);
   add_setting_attribute<&Settings::storage>(cls, "storage", type);
   add_setting_attribute<&Settings::backend>(cls, "backend", type);
   add_setting_attribute<&Settings::factorization>(cls, "factorization", type);
@@ -159,6 +162,7 @@ void add_setting_attributes(Cls &cls, pycanha::solvers::SolverType type) {
   add_setting_attribute<&Settings::output_attributes>(cls, "output_attributes", type);
   add_setting_attribute<&Settings::output_name>(cls, "output_name", type);
   add_setting_attribute<&Settings::capacity_delta>(cls, "capacity_delta", type);
+  add_setting_attribute<&Settings::capacity_scheme>(cls, "capacity_scheme", type);
   add_group_view<PardisoView>(cls, "pardiso",
                               "The PARDISO settings (see PardisoView), written "
                               "through to this solver.",
@@ -186,21 +190,32 @@ inline void register_solver_base(nb::module_ &m) {
       "Base of every solver type.\n\n"
       "A solver works on one model with one Settings. initialize() resolves "
       "the settings (see resolve()), warns once about the set fields that do "
-      "not apply, and builds everything the solver needs; solve() runs it. "
+      "not apply, compiles the formulas and builds everything the solver "
+      "needs; solve() runs it. "
       "The INIT settings are frozen while the solver is initialised; the LIVE "
       "ones are read again at every solve(). Each solver class has an "
       "attribute for every setting that applies to its type.\n\n"
       "solve() raises ModelChangedError when the model's nodes or coupling "
       "patterns changed since initialize(), checked at the start and after "
-      "every callback. An iteration loop that stops at max_iterations logs "
+      "every callback, and when the formulas would need a compile. After "
+      "initialize(), a formula may be added or removed, and new values never "
+      "need another one; adding or removing a parameter or a table, or moving "
+      "a formula, does. An iteration loop that stops at max_iterations logs "
       "one WARN (and, in a transient, one summary WARN at the end); report() "
       "has the details.")
       .def("initialize", &Solver::initialize, nb::call_guard<LogDrainGuard>(),
            "Resolve the settings for the current model and build everything the "
            "solver needs. Raises ValueError for contradictory settings.")
-      .def("solve", &Solver::solve, nb::call_guard<LogDrainGuard>(),
-           "Run the solver. Raises ModelChangedError when the model structure "
-           "changed since initialize().")
+      .def(
+          "solve",
+          [](Solver &self) {
+            const RetracerModelScope scope(self);
+            self.solve();
+          },
+          nb::call_guard<LogDrainGuard>(),
+          "Run the solver. Raises ModelChangedError when the model changed "
+          "since initialize() in a way that needs another one (see "
+          "is_initialized()). The formulas are evaluated, never compiled.")
       .def("deinitialize", &Solver::deinitialize,
            "Release what initialize() built.")
       .def_prop_ro("solver_type", &Solver::solver_type, "The solver type.")
@@ -223,8 +238,34 @@ inline void register_solver_base(nb::module_ &m) {
            "Unset one setting by name, so that it takes its default.")
       .def("resolved_settings", &Solver::resolved_settings,
            "The settings resolved for the current model, as initialize() would.")
-      .def_prop_ro("initialized", &Solver::initialized,
-                   "Whether initialize() has run (and deinitialize() not since).")
+      .def("is_initialized", &Solver::is_initialized,
+           "Whether solve() can run without another initialize(): initialize() "
+           "completed, and what it built still fits the model.\n\n"
+           "False before initialize() and after deinitialize(), and from the "
+           "moment the model's nodes or stored couplings change, a parameter "
+           "is added, removed or resized, or a formula changes in a way that "
+           "needs a new compile (see Formulas.compile_formulas). "
+           "JacobianPropagation also needs the list of formulas unchanged. New "
+           "values (of couplings, capacities, temperatures, loads or "
+           "parameters) never make it False.\n\n"
+           "It is also False while an attached retracer needs its own "
+           "initialize().")
+      .def(
+          "set_retracer",
+          [](Solver &self, nb::handle retracer) {
+            self.set_retracer(retracer.is_none() ? nullptr : retracer_from(retracer));
+          },
+          "retracer"_a.none(),
+          nb::sig("def set_retracer(self, retracer: Retracer | None) -> None"),
+          "Attach a retracer, which recomputes radiative couplings during the "
+          "solve (see Retracer), or detach it with None. The solver keeps it "
+          "alive.\n\n"
+          "Raises ValueError for JacobianPropagation, whose sensitivities do "
+          "not include couplings that depend on the temperatures through a "
+          "retracer, and on a solver initialised with fixed_couplings.")
+      .def_prop_ro("retracer", &Solver::retracer,
+                   nb::sig("def retracer(self) -> Retracer | None"),
+                   "The attached retracer, or None.")
       .def_prop_ro("converged", &Solver::converged,
                    "The last solve() converged in every iteration loop.")
       .def(

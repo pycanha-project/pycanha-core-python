@@ -42,7 +42,7 @@ class TestThermalMesh:
         assert mesh.is_side_active(1) is True
 
     def test_activity_selectors_are_independent(self):
-        """The two ESATAN states a single selector could not express."""
+        """A side may radiate without conducting, and the reverse."""
         mesh = gmm.ThermalMesh()
         mesh.radiative_active_side = gmm.ActiveSide.SIDE1
         mesh.conductive_active_side = gmm.ActiveSide.SIDE2
@@ -74,6 +74,26 @@ class TestThermalMesh:
         mesh.side2_material = alu
         assert mesh.side1_material is not None
         assert mesh.side1_material.name == "alu"
+
+    @pytest.mark.parametrize("name", ["side1_material", "side2_material"])
+    def test_a_material_can_be_taken_off(self, name):
+        mesh = gmm.ThermalMesh()
+        setattr(mesh, name, gmm.BulkMaterial("al", 2700.0, 150.0, 900.0))
+        setattr(mesh, name, None)
+        assert getattr(mesh, name) is None
+
+    @pytest.mark.parametrize("name", ["side1_optical", "side2_optical"])
+    def test_an_optical_material_can_be_taken_off(self, name):
+        mesh = gmm.ThermalMesh()
+        setattr(mesh, name, gmm.OpticalMaterial("paint", 0.9, 0.2))
+        setattr(mesh, name, None)
+        assert getattr(mesh, name) is None
+
+    def test_active_side_includes(self):
+        side = gmm.ActiveSide
+        assert [gmm.active_side_includes(side.SIDE1, s) for s in (1, 2, 3)] == [True, False, False]
+        assert [gmm.active_side_includes(side.BOTH, s) for s in (1, 2)] == [True, True]
+        assert not gmm.active_side_includes(side.NONE, 1)
 
     def test_node_assignment(self):
         mesh = gmm.ThermalMesh([0.0, 0.5, 1.0], [0.0, 1.0])

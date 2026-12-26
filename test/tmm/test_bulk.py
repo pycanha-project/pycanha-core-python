@@ -42,13 +42,12 @@ class TestAddNodes:
         assert report.accepted == 10
         assert model.nodes.num_nodes == 10
 
-    def test_out_of_range_numbers_are_rejected_not_wrapped(self):
+    def test_out_of_range_numbers_are_rejected(self):
         model = tmm.ThermalMathematicalModel("range")
-        report = model.add_nodes(np.array([1, 2**32 + 1], dtype=np.int64))
-        assert report.accepted == 0
+        report = model.add_nodes(np.array([1, 2**47, 2**32 + 1, -(2**47)], dtype=np.int64))
+        assert report.accepted == 2
         assert report.rejected == 2
-        assert "int32" in report.first_rejections[0]
-        assert model.nodes.num_nodes == 0
+        assert list(model.nodes.node_numbers()) == [1, 2**32 + 1]
 
     def test_duplicates_are_rejected_and_reported(self):
         model = _model_with_nodes([1, 2, 3])
@@ -231,16 +230,15 @@ class TestSetTypes:
         assert model.nodes.set_type(2, tmm.NodeType.BOUNDARY)  # already: still True
 
 
-class TestNumbersOutsideInt32:
-    """An int64 number that does not fit NodeNum never lands on another node.
+class TestNumbersAbove32Bits:
+    """A number above 2^31 is never wrapped onto another node.
 
-    numpy would wrap 2**32 + 1 to 1 when converting to int32; every bulk call
-    takes the int64 path instead and treats such a number as an unknown node.
+    numpy would wrap 2**32 + 1 to 1 when converting to int32.
     """
 
     WIDE = 2**32 + 1  # wraps to node 1 in int32
 
-    def test_node_getter_reads_nan(self):
+    def test_node_getter_reads_nan_for_an_unknown_node(self):
         model = _model_with_nodes([1, 2])
         model.nodes.set_T(1, 10.0)
         read = model.nodes.get_values(
@@ -256,7 +254,7 @@ class TestNumbersOutsideInt32:
         )
         assert report.accepted == 1
         assert report.rejected == 1
-        assert "int32" in report.first_rejections[0]
+        assert str(self.WIDE) in report.first_rejections[0]
         assert model.nodes.get_T(1) == 0.0
         assert model.nodes.get_T(2) == 8.0
 
@@ -265,7 +263,8 @@ class TestNumbersOutsideInt32:
         report = model.nodes.set_values(
             tmm.NodeAttribute.T, np.array([1, 2], dtype=np.int64), np.array([7.0])
         )
-        assert report.rejected == 2
+        assert report.accepted == 0
+        assert report.rejected > 0
         assert model.nodes.get_T(1) == 0.0
 
     def test_coupling_getter_and_setter(self):
@@ -286,7 +285,13 @@ class TestNumbersOutsideInt32:
         assert couplings.get_coupling_value(1, 2) == 1.0
         assert couplings.get_coupling_value(2, 3) == 4.0
 
-    def test_other_dtypes_take_the_checked_path(self):
+    def test_coupling_getter_length_mismatch(self):
+        model = _model_with_nodes([1, 2, 3])
+        read = model.conductive_couplings.get_values(np.array([1, 2]), np.array([2]))
+        assert read.shape == (2,)
+        assert np.isnan(read).all()
+
+    def test_other_dtypes(self):
         model = _model_with_nodes([1, 2])
         model.nodes.set_values(
             tmm.NodeAttribute.C, np.array([1, 2], dtype=np.uint64), np.array([3.0, 4.0])
@@ -295,10 +300,14 @@ class TestNumbersOutsideInt32:
             model.nodes.get_values(tmm.NodeAttribute.C, np.array([2, 1], dtype=np.int16)), [4.0, 3.0]
         )
 
-    def test_append_rejects_the_whole_call(self):
+    @pytest.mark.parametrize("matrices", [False, True])
+    def test_append_rejects_an_index_that_does_not_fit(self, matrices):
+        """Internal indices are 32-bit: a wider one rejects the whole call."""
         model = _model_with_nodes(range(1, 4))
+        model.network.synchronize_structure()
         couplings = model.conductive_couplings
-        report = couplings.append_couplings(
+        target = couplings.matrices() if matrices else couplings
+        report = target.append_couplings(
             np.array([0, 2**32], dtype=np.int64),
             np.array([1, 2], dtype=np.int64),
             np.array([1.0, 1.0]),
@@ -307,7 +316,7 @@ class TestNumbersOutsideInt32:
         assert "int32" in report.first_rejections[0]
         assert len(couplings.to_arrays()[2]) == 0
         # An int64 array that fits goes through.
-        ok = couplings.append_couplings(
+        ok = target.append_couplings(
             np.array([0], dtype=np.int64), np.array([1], dtype=np.int64), np.array([1.0])
         )
         assert ok.accepted == 1

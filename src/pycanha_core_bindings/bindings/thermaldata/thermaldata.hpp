@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -12,9 +13,13 @@
 #include <nanobind/stl/string_view.h>
 #include <nanobind/stl/vector.h>
 
+#include "bindings/tmm/arrays.hpp"
+#include "bindings/tmm/submodels.hpp"
+#include "bindings/utils/read_file.hpp"
+#include "bindings/utils/read_only.hpp"
+#include "bindings/utils/stored_doc.hpp"
 #include "pycanha-core/globals.hpp"
 #include "pycanha-core/io/esatan.hpp"
-#include "pycanha-core/parameters/variable.hpp"
 #include "pycanha-core/thermaldata/data_model.hpp"
 #include "pycanha-core/thermaldata/data_model_store.hpp"
 #include "pycanha-core/thermaldata/data_table_store.hpp"
@@ -30,6 +35,86 @@ using namespace nanobind::literals; // NOLINT(build/namespaces)
 
 namespace pycanha::bindings::thermaldata {
 
+// The six forms of a flow history of an output model (one node or a group on
+// each side; the first time, one time or a range), with and without submodels.
+template <bool Radiative>
+void bind_flow_history(nb::class_<pycanha::DataModel> &cls, const char *name,
+                       const std::string &kind) {
+  using pycanha::DataModel;
+  using pycanha::Index;
+  using pycanha::SubmodelId;
+  using Group = std::vector<Index>;
+  const auto flow = [](const DataModel &self, const auto &...arguments) {
+    if constexpr (Radiative) {
+      return self.flow_radiative(arguments...);
+    } else {
+      return self.flow_conductive(arguments...);
+    }
+  };
+  const auto doc = [&kind](const std::string &into, const std::string &when) {
+    return utils::stored_doc("The " + kind + " flow [W] into the first " + into + " " +
+                             when);
+  };
+  const std::string first = "at the first stored time, as one (time, flow) row.";
+  const std::string at =
+      "at the last stored time not after `time`, as one (time, flow) row.";
+  const std::string between =
+      "at every stored time from start_time to end_time, as (time, flow) rows.";
+  const char *sm_doc =
+      "The same for nodes of submodels, given by their ids (0 for ROOT). "
+      "ValueError for a node that has no column.";
+
+  const auto bind = [&]<typename Nodes>(const char *arg_1, const char *arg_2,
+                                        const std::string &into) {
+    cls.def(
+           name,
+           [flow](const DataModel &self, const Nodes &nodes_1, const Nodes &nodes_2) {
+             return flow(self, nodes_1, nodes_2);
+           },
+           nb::arg(arg_1), nb::arg(arg_2), doc(into, first))
+        .def(
+            name,
+            [flow](const DataModel &self, const Nodes &nodes_1, const Nodes &nodes_2,
+                   double time) { return flow(self, nodes_1, nodes_2, time); },
+            nb::arg(arg_1), nb::arg(arg_2), "time"_a, doc(into, at))
+        .def(
+            name,
+            [flow](const DataModel &self, const Nodes &nodes_1, const Nodes &nodes_2,
+                   double start_time, double end_time) {
+              return flow(self, nodes_1, nodes_2, start_time, end_time);
+            },
+            nb::arg(arg_1), nb::arg(arg_2), "start_time"_a, "end_time"_a, doc(into, between))
+        .def(
+            name,
+            [flow](const DataModel &self, const Nodes &nodes_1, const Nodes &nodes_2,
+                   SubmodelId submodel_1, SubmodelId submodel_2) {
+              return flow(self, nodes_1, nodes_2, submodel_1, submodel_2);
+            },
+            nb::arg(arg_1), nb::arg(arg_2), nb::kw_only(), "submodel_1"_a, "submodel_2"_a,
+            sm_doc)
+        .def(
+            name,
+            [flow](const DataModel &self, const Nodes &nodes_1, const Nodes &nodes_2,
+                   double time, SubmodelId submodel_1, SubmodelId submodel_2) {
+              return flow(self, nodes_1, nodes_2, time, submodel_1, submodel_2);
+            },
+            nb::arg(arg_1), nb::arg(arg_2), "time"_a, nb::kw_only(), "submodel_1"_a,
+            "submodel_2"_a, sm_doc)
+        .def(
+            name,
+            [flow](const DataModel &self, const Nodes &nodes_1, const Nodes &nodes_2,
+                   double start_time, double end_time, SubmodelId submodel_1,
+                   SubmodelId submodel_2) {
+              return flow(self, nodes_1, nodes_2, start_time, end_time, submodel_1,
+                          submodel_2);
+            },
+            nb::arg(arg_1), nb::arg(arg_2), "start_time"_a, "end_time"_a, nb::kw_only(),
+            "submodel_1"_a, "submodel_2"_a, sm_doc);
+  };
+  bind.template operator()<Index>("node_num_1", "node_num_2", "node");
+  bind.template operator()<Group>("node_nums_1", "node_nums_2", "group of nodes");
+}
+
 inline void register_thermaldata_types(nb::module_ &m) {
     using pycanha::DataModel;
     using pycanha::DataModelAttribute;
@@ -43,8 +128,6 @@ inline void register_thermaldata_types(nb::module_ &m) {
   using pycanha::LookupTable1D;
   using pycanha::LookupTableVec1D;
   using pycanha::SparseTimeSeries;
-  using pycanha::TemperatureVariable;
-  using pycanha::TimeVariable;
 
   // ── Interpolation / Extrapolation enums ───────────────────────────────
 
@@ -70,6 +153,10 @@ inline void register_thermaldata_types(nb::module_ &m) {
              "Extrapolate linearly from the boundary slope.")
       .value("THROW", ExtrapolationMethod::Throw,
              "Raise an error if the query is out of range.")
+      .value("PERIODIC", ExtrapolationMethod::Periodic,
+             "The data repeats with the period x[-1] - x[0]. The table needs at "
+             "least two points, and its first and last values must be equal: "
+             "ValueError otherwise.")
       .export_values();
 
   // ── LookupTable1D ─────────────────────────────────────────────────────
@@ -97,10 +184,14 @@ inline void register_thermaldata_types(nb::module_ &m) {
           static_cast<Eigen::VectorXd (LookupTable1D::*)(
               const Eigen::VectorXd &) const>(&LookupTable1D::evaluate),
           "x_values"_a, "Evaluate the table at an array of x values.")
-      .def_prop_ro("x", &LookupTable1D::x,
-                   "Input x data points (read-only view).")
-      .def_prop_ro("y", &LookupTable1D::y,
-                   "Output y data points (read-only view).")
+      .def_prop_ro(
+          "x", [](const LookupTable1D &self) { return utils::read_only(self.x()); },
+          nb::rv_policy::reference_internal,
+          "Input x data points (read-only view; see assign_x and set_data).")
+      .def_prop_ro(
+          "y", [](const LookupTable1D &self) { return utils::read_only(self.y()); },
+          nb::rv_policy::reference_internal,
+          "Output y data points (read-only view; see assign_y and set_data).")
       .def_prop_ro("size", &LookupTable1D::size,
                    "Number of data points in the table.")
       .def_prop_rw("interpolation_method",
@@ -112,7 +203,25 @@ inline void register_thermaldata_types(nb::module_ &m) {
                    &LookupTable1D::set_extrapolation_method,
                    "Extrapolation method used outside the data range.")
       .def("set_data", &LookupTable1D::set_data, "x"_a, "y"_a,
-           "Replace the x and y data arrays.");
+           "Replace the x and y data arrays.")
+      .def(
+          "assign_x",
+          [](LookupTable1D &self, const tmm::DoubleArray &x) {
+            self.assign_x(tmm::span_of(x));
+          },
+          "x"_a,
+          "Overwrite the x values in the existing storage. The size must not "
+          "change and x must be strictly increasing: ValueError otherwise, and "
+          "nothing is written.")
+      .def(
+          "assign_y",
+          [](LookupTable1D &self, const tmm::DoubleArray &y) {
+            self.assign_y(tmm::span_of(y));
+          },
+          "y"_a,
+          "Overwrite the y values in the existing storage. The size must not "
+          "change, and the first and last values of a PERIODIC table must be "
+          "equal: ValueError otherwise, and nothing is written.");
 
   // ── LookupTableVec1D ──────────────────────────────────────────────────
 
@@ -141,8 +250,13 @@ inline void register_thermaldata_types(nb::module_ &m) {
               const Eigen::VectorXd &) const>(&LookupTableVec1D::evaluate),
           "x_values"_a,
           "Evaluate the table at an array of x values, returning a matrix.")
-      .def_prop_ro("x", &LookupTableVec1D::x, "Input x data points.")
-      .def_prop_ro("y", &LookupTableVec1D::y, "Output y matrix.")
+      .def_prop_ro(
+          "x", [](const LookupTableVec1D &self) { return utils::read_only(self.x()); },
+          nb::rv_policy::reference_internal,
+          "Input x data points (read-only view; see set_data).")
+      .def_prop_ro(
+          "y", [](const LookupTableVec1D &self) { return utils::read_only(self.y()); },
+          nb::rv_policy::reference_internal, "Output y matrix (read-only view; see set_data).")
       .def_prop_ro("size", &LookupTableVec1D::size,
                    "Number of x data points.")
       .def_prop_ro("num_values", &LookupTableVec1D::num_values,
@@ -325,21 +439,16 @@ inline void register_thermaldata_types(nb::module_ &m) {
       .def(nb::init<>(), "Create an empty NamedConstants container.")
       .def_prop_ro(
           "times",
-          [](const NamedConstants &self) -> const Eigen::VectorXd & {
-            return self.times();
-          },
+          [](const NamedConstants &self) { return utils::read_only(self.times()); },
           nb::rv_policy::reference_internal,
-          "Shared time axis, one entry per timestep.")
+          "Shared time axis, one entry per timestep (read-only view).")
       .def_prop_ro(
           "real_names",
           [](const NamedConstants &self) { return self.real_names(); },
           "Names of the $REAL constants.")
       .def_prop_ro(
           "real_values",
-          [](const NamedConstants &self)
-              -> const NamedConstants::RealMatrix & {
-            return self.real_values();
-          },
+          [](const NamedConstants &self) { return utils::read_only(self.real_values()); },
           nb::rv_policy::reference_internal,
           "$REAL values (num_timesteps x num_real), read-only view.")
       .def_prop_ro(
@@ -348,9 +457,7 @@ inline void register_thermaldata_types(nb::module_ &m) {
           "Names of the $INTEGER constants.")
       .def_prop_ro(
           "int_values",
-          [](const NamedConstants &self) -> const NamedConstants::IntMatrix & {
-            return self.int_values();
-          },
+          [](const NamedConstants &self) { return utils::read_only(self.int_values()); },
           nb::rv_policy::reference_internal,
           "$INTEGER values (num_timesteps x num_int), read-only view.")
       .def_prop_ro(
@@ -362,24 +469,87 @@ inline void register_thermaldata_types(nb::module_ &m) {
       .def("char_value", &NamedConstants::char_value, "t"_a, "c"_a,
            "Raw fixed-width value of character constant c at timestep t "
            "(trailing spaces not stripped).")
+      .def(
+          "set_char_storage",
+          [](NamedConstants &self, std::size_t width, const nb::bytes &buffer) {
+            // The core reads the values at offsets into the buffer.
+            const std::size_t size =
+                static_cast<std::size_t>(self.num_timesteps()) * self.char_names().size() * width;
+            if (buffer.size() != size) {
+              throw std::invalid_argument("The buffer has " + std::to_string(buffer.size()) +
+                                          " bytes; the character constants take " +
+                                          std::to_string(size));
+            }
+            self.set_char_storage(width,
+                                  std::vector<char>(buffer.c_str(), buffer.c_str() + size));
+          },
+          "width"_a, "buffer"_a,
+          "Replace the character values: `width` bytes per value, by timestep "
+          "and then by constant. ValueError when the buffer does not have "
+          "num_timesteps * len(char_names) * width bytes.")
       .def_prop_ro("num_timesteps", &NamedConstants::num_timesteps,
                    "Number of timesteps in the shared time axis.");
 
   // ── DataModel ─────────────────────────────────────────────────────────
 
-  nb::class_<DataModel>(
+  nb::class_<DataModel> data_model(
       m, "DataModel",
-      "Structured transient output model containing dense, sparse, and matrix time series.")
-      .def(nb::init<>(), "Create an empty data model.")
+      "Structured transient output model containing dense, sparse, and matrix "
+      "time series.\n\n"
+      "The columns are the nodes, labelled by their number (node_numbers) and "
+      "their submodel (node_submodels). The names of the submodels are the ones "
+      "they had when the data were stored, so the label of each column is "
+      "np.asarray(submodel_names)[node_submodels] and its number.");
+  data_model.def(nb::init<>(), "Create an empty data model.")
       .def(nb::init<std::vector<Index>>(), "node_numbers"_a,
-           "Create a data model for the given node-number ordering.")
+           "Create a data model for the given node-number ordering, every node "
+           "in ROOT.")
+      .def(
+          "__init__",
+          [](DataModel *self, std::vector<Index> node_numbers,
+             std::vector<pycanha::SubmodelId> node_submodels,
+             std::vector<std::string> submodel_names) {
+            new (self) DataModel(std::move(node_numbers), std::move(node_submodels),
+                                 std::move(submodel_names));
+          },
+          "node_numbers"_a, "node_submodels"_a, "submodel_names"_a,
+          "Create a data model for nodes of submodels: one submodel id per "
+          "node, and the name of each id (\"root\" at 0, empty for an id no "
+          "node uses). ValueError when the sizes differ or an id has no name.")
       .def_prop_rw(
           "node_numbers",
           [](const DataModel &self) { return self.node_numbers(); },
           [](DataModel &self, std::vector<Index> node_numbers) {
             self.set_node_numbers(std::move(node_numbers));
           },
-          "Node-number ordering used by the dense and sparse outputs.")
+          "The node number of each column of the outputs. Writing them puts "
+          "every node in ROOT.")
+      .def(
+          "set_node_numbers",
+          [](DataModel &self, std::vector<Index> node_numbers) {
+            self.set_node_numbers(std::move(node_numbers));
+          },
+          "node_numbers"_a, "Label every column with a ROOT node number.")
+      .def(
+          "set_node_numbers",
+          [](DataModel &self, std::vector<Index> node_numbers,
+             std::vector<pycanha::SubmodelId> node_submodels,
+             std::vector<std::string> submodel_names) {
+            self.set_node_numbers(std::move(node_numbers), std::move(node_submodels),
+                                  std::move(submodel_names));
+          },
+          "node_numbers"_a, "node_submodels"_a, "submodel_names"_a,
+          "Label the columns with node numbers and submodels, as the "
+          "constructor.")
+      .def_prop_ro(
+          "node_submodels",
+          [](const DataModel &self) { return tmm::ids_to_numpy(self.node_submodels()); },
+          nb::rv_policy::move, "The submodel id of each column, as a uint16 array.")
+      .def_prop_ro(
+          "submodel_names",
+          [](const DataModel &self) { return self.submodel_names(); },
+          "The name of each submodel id when the data were stored: \"root\" at "
+          "0, empty for an id no column uses.")
       .def_prop_ro("populated_attributes", &DataModel::populated_attributes,
                    "List the attributes that currently contain data.")
       .def_prop_ro(
@@ -469,91 +639,9 @@ inline void register_thermaldata_types(nb::module_ &m) {
             return self.get_matrix_attribute(attr);
           },
           nb::rv_policy::reference_internal, "attr"_a,
-          "Get a matrix attribute time series by enum value.")
-      .def(
-          "flow_conductive",
-          static_cast<Eigen::MatrixXd (DataModel::*)(Index, Index) const>(
-              &DataModel::flow_conductive),
-          "node_num_1"_a, "node_num_2"_a,
-          "Return conductive flow history between two nodes.")
-      .def(
-          "flow_conductive",
-          static_cast<Eigen::MatrixXd (DataModel::*)(const std::vector<Index> &,
-                                                     const std::vector<Index> &) const>(
-              &DataModel::flow_conductive),
-          "node_nums_1"_a, "node_nums_2"_a,
-          "Return conductive flow history between two node groups.")
-      .def(
-          "flow_conductive",
-          static_cast<Eigen::MatrixXd (DataModel::*)(Index, Index, double) const>(
-              &DataModel::flow_conductive),
-          "node_num_1"_a, "node_num_2"_a, "time"_a,
-          "Return conductive flow at a single time between two nodes.")
-      .def(
-          "flow_conductive",
-          static_cast<Eigen::MatrixXd (DataModel::*)(const std::vector<Index> &,
-                                                     const std::vector<Index> &,
-                                                     double) const>(
-              &DataModel::flow_conductive),
-          "node_nums_1"_a, "node_nums_2"_a, "time"_a,
-          "Return conductive flow at a single time between two node groups.")
-      .def(
-          "flow_conductive",
-          static_cast<Eigen::MatrixXd (DataModel::*)(Index, Index, double,
-                                                     double) const>(
-              &DataModel::flow_conductive),
-          "node_num_1"_a, "node_num_2"_a, "start_time"_a, "end_time"_a,
-          "Return conductive flow over a time range between two nodes.")
-      .def(
-          "flow_conductive",
-          static_cast<Eigen::MatrixXd (DataModel::*)(const std::vector<Index> &,
-                                                     const std::vector<Index> &,
-                                                     double, double) const>(
-              &DataModel::flow_conductive),
-          "node_nums_1"_a, "node_nums_2"_a, "start_time"_a, "end_time"_a,
-          "Return conductive flow over a time range between two node groups.")
-      .def(
-          "flow_radiative",
-          static_cast<Eigen::MatrixXd (DataModel::*)(Index, Index) const>(
-              &DataModel::flow_radiative),
-          "node_num_1"_a, "node_num_2"_a,
-          "Return radiative flow history between two nodes.")
-      .def(
-          "flow_radiative",
-          static_cast<Eigen::MatrixXd (DataModel::*)(const std::vector<Index> &,
-                                                     const std::vector<Index> &) const>(
-              &DataModel::flow_radiative),
-          "node_nums_1"_a, "node_nums_2"_a,
-          "Return radiative flow history between two node groups.")
-      .def(
-          "flow_radiative",
-          static_cast<Eigen::MatrixXd (DataModel::*)(Index, Index, double) const>(
-              &DataModel::flow_radiative),
-          "node_num_1"_a, "node_num_2"_a, "time"_a,
-          "Return radiative flow at a single time between two nodes.")
-      .def(
-          "flow_radiative",
-          static_cast<Eigen::MatrixXd (DataModel::*)(const std::vector<Index> &,
-                                                     const std::vector<Index> &,
-                                                     double) const>(
-              &DataModel::flow_radiative),
-          "node_nums_1"_a, "node_nums_2"_a, "time"_a,
-          "Return radiative flow at a single time between two node groups.")
-      .def(
-          "flow_radiative",
-          static_cast<Eigen::MatrixXd (DataModel::*)(Index, Index, double,
-                                                     double) const>(
-              &DataModel::flow_radiative),
-          "node_num_1"_a, "node_num_2"_a, "start_time"_a, "end_time"_a,
-          "Return radiative flow over a time range between two nodes.")
-      .def(
-          "flow_radiative",
-          static_cast<Eigen::MatrixXd (DataModel::*)(const std::vector<Index> &,
-                                                     const std::vector<Index> &,
-                                                     double, double) const>(
-              &DataModel::flow_radiative),
-          "node_nums_1"_a, "node_nums_2"_a, "start_time"_a, "end_time"_a,
-          "Return radiative flow over a time range between two node groups.");
+          "Get a matrix attribute time series by enum value.");
+  bind_flow_history<false>(data_model, "flow_conductive", "conductive");
+  bind_flow_history<true>(data_model, "flow_radiative", "radiative");
 
   // ── DataModelStore ────────────────────────────────────────────────────
 
@@ -585,44 +673,6 @@ inline void register_thermaldata_types(nb::module_ &m) {
       .def_prop_ro("model_names", &DataModelStore::model_names,
                    "Names of all stored output models.");
 
-  // ── TimeVariable ──────────────────────────────────────────────────────
-
-  nb::class_<TimeVariable>(
-      m, "TimeVariable",
-      "A parameter whose value is driven by a lookup table of time.\n\n"
-      "Created via ThermalMathematicalModel.add_time_variable().")
-      .def_prop_ro("name", &TimeVariable::name, "Variable name.")
-      .def_prop_ro(
-          "lookup_table",
-          [](const TimeVariable &self) -> const LookupTable1D & {
-            return self.lookup_table();
-          },
-          nb::rv_policy::reference_internal,
-          "The underlying LookupTable1D.")
-      .def_prop_ro("current_value", &TimeVariable::current_value,
-                   "Current interpolated value.");
-
-  // ── TemperatureVariable ───────────────────────────────────────────────
-
-  nb::class_<TemperatureVariable>(
-      m, "TemperatureVariable",
-      "A variable evaluated as a function of temperature via a\n"
-      "lookup table.\n\n"
-      "Created via ThermalMathematicalModel.add_temperature_variable().")
-      .def(nb::init<std::string, LookupTable1D>(), "name"_a,
-           "lookup_table"_a,
-           "Create a temperature variable with the given lookup table.")
-      .def("evaluate", &TemperatureVariable::evaluate, "temperature"_a,
-           "Evaluate the variable at a given temperature.")
-      .def_prop_ro("name", &TemperatureVariable::name, "Variable name.")
-      .def_prop_ro(
-          "lookup_table",
-          [](const TemperatureVariable &self) -> const LookupTable1D & {
-            return self.lookup_table();
-          },
-          nb::rv_policy::reference_internal,
-          "The underlying LookupTable1D.");
-
   // ── read_tmd_transient free function ──────────────────────────────────
 
   using pycanha::ThermalData;
@@ -632,9 +682,10 @@ inline void register_thermaldata_types(nb::module_ &m) {
       [](const std::string &filepath, ThermalData &thermal_data,
          const std::string &model_name, bool overwrite,
          const std::vector<DataModelAttribute> &attributes) {
-        return pycanha::read_tmd_transient(filepath, thermal_data,
-                                            model_name, overwrite,
-                                            attributes);
+        return utils::read_tmd_file(filepath, [&] {
+          return pycanha::read_tmd_transient(filepath, thermal_data, model_name, overwrite,
+                                             attributes);
+        });
       },
       "filepath"_a, "thermal_data"_a, "model_name"_a,
       "overwrite"_a = false,
@@ -645,7 +696,8 @@ inline void register_thermaldata_types(nb::module_ &m) {
               DataModelAttribute::QI, DataModelAttribute::QR,
               DataModelAttribute::QS},
       "Read ESATAN TMD transient results into a named DataModel.\n\n"
-      "Returns a list of node numbers found in the file.");
+      "Returns a list of node numbers found in the file. Raises RuntimeError "
+      "for a file that cannot be read.");
 }
 
 } // namespace pycanha::bindings::thermaldata
